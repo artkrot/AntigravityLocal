@@ -42,6 +42,9 @@ def test_settings_get_and_put_persistence(
         "custom_endpoints": [],
         "litert_model_paths": [],
         "litert_backend": "gpu",
+        "media_output_dirs": [r"D:\AI\ComfyUI_windows_portable\output"],
+        "comfyui_url": "http://127.0.0.1:8188",
+        "comfyui_dir": r"D:\AI\ComfyUI_windows_portable",
         "host": "127.0.0.1",
         "port": 9000,
     }

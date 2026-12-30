@@ -237,6 +237,61 @@ export async function fetchWorkspaceCapabilities(workspace = "") {
   return res.json();
 }
 
+export async function fetchCapabilityBundles() {
+  const res = await fetch("/api/workspace/bundles");
+  if (!res.ok) {
+    throw new Error(`Failed to load capability bundles (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function saveCapabilityBundle(bundle) {
+  const res = await fetch("/api/workspace/bundles", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(bundle),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Failed to save bundle (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function deleteCapabilityBundle(bundleId) {
+  const res = await fetch(
+    `/api/workspace/bundles/${encodeURIComponent(bundleId)}`,
+    { method: "DELETE" }
+  );
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Failed to delete bundle (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchComfyUiStatus() {
+  const res = await fetch("/api/models/comfyui/status");
+  if (!res.ok) {
+    throw new Error(`Failed to check ComfyUI status (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function startComfyUi() {
+  const res = await fetch("/api/models/comfyui/start", { method: "POST" });
+  if (!res.ok) {
+    throw new Error(`Failed to start ComfyUI (${res.status})`);
+  }
+  return res.json();
+}
+
+export function getLocalMediaUrl(path, workspace = "") {
+  const qs = new URLSearchParams({ path });
+  if (workspace) qs.set("workspace", workspace);
+  return `/api/workspace/media?${qs.toString()}`;
+}
+
 export async function validateWorkspace(path, record = true) {
   const res = await fetch("/api/workspace/validate", {
     method: "POST",
@@ -523,6 +578,7 @@ export async function streamChat(payload, handlers, signal) {
       else if (eventName === "role_error_recovery_required") handlers.onRoleRecoveryRequired?.(parsed);
       else if (eventName === "role_error_recovery_resolved") handlers.onRoleRecoveryResolved?.(parsed);
       else if (eventName === "telemetry") handlers.onTelemetry?.(parsed);
+      else if (eventName === "heartbeat") handlers.onHeartbeat?.(parsed);
       else if (eventName === "session") handlers.onSession?.(parsed);
       else if (eventName === "done") handlers.onDone?.(parsed);
       else if (eventName === "stopped") handlers.onStopped?.(parsed);

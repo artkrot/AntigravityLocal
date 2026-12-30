@@ -50,6 +50,16 @@
           <h2>Skills &amp; MCP</h2>
           <button id="refresh-caps-btn" class="btn icon small-btn" type="button" title="Refresh skills and MCP servers">↻</button>
         </div>
+        <input id="cap-search" type="search" placeholder="Filter skills &amp; MCP…" autocomplete="off" aria-label="Filter skills and MCP servers" />
+        <div id="cap-bundles-bar" class="cap-bundles-bar" aria-label="Skill and MCP bundles"></div>
+        <div class="cap-bundle-actions">
+          <button id="save-cap-bundle-btn" class="btn small-btn" type="button" title="Save current skills &amp; MCP selection as a bundle">Save Bundle</button>
+          <button id="clear-caps-btn" class="btn small-btn" type="button" title="Clear selected skills &amp; MCP servers">Clear</button>
+        </div>
+        <div id="comfyui-status-row" class="comfyui-status-row hidden">
+          <span id="comfyui-status-badge" class="comfyui-status-pill">ComfyUI: checking…</span>
+          <button id="sidebar-start-comfyui-btn" class="btn small-btn hidden" type="button">Start</button>
+        </div>
         <div class="cap-group">
           <h3>Skills (<code>SKILL.md</code>)</h3>
           <div id="skills-list" class="cap-list"></div>
@@ -139,6 +149,15 @@
           <button id="start-lmstudio-btn" class="btn primary small-btn" type="button">Start LM Studio Server</button>
           <button id="banner-help-btn" class="btn small-btn" type="button">Auth &amp; Setup Help</button>
           <button id="dismiss-lmstudio-btn" class="btn small-btn" type="button">Dismiss</button>
+        </div>
+      </div>
+
+      <div id="comfyui-banner" class="startup-banner hidden" role="status">
+        <span id="comfyui-banner-text">ComfyUI server is not running.</span>
+        <div class="banner-actions">
+          <button id="start-comfyui-btn" class="btn primary small-btn" type="button">Start ComfyUI</button>
+          <button id="refresh-comfyui-btn" class="btn small-btn" type="button">Refresh</button>
+          <button id="dismiss-comfyui-btn" class="btn small-btn" type="button">Dismiss</button>
         </div>
       </div>
 
@@ -257,6 +276,19 @@
         </label>
       </div>
 
+      <div class="settings-subsection">
+        <h3>Multimedia &amp; ComfyUI</h3>
+        <label class="field"><span>ComfyUI URL</span>
+          <input id="setting-comfyui-url" type="text" placeholder="http://127.0.0.1:8188" />
+        </label>
+        <label class="field"><span>ComfyUI Folder</span>
+          <input id="setting-comfyui-dir" type="text" placeholder="D:\AI\ComfyUI_windows_portable" />
+        </label>
+        <label class="field"><span>Allowed Media Output Folders (one per line)</span>
+          <textarea id="setting-media-output-dirs" rows="2" placeholder="D:\AI\ComfyUI_windows_portable\output"></textarea>
+        </label>
+      </div>
+
       <p id="settings-error" class="error-text" role="alert"></p>
       <div class="modal-actions">
         <button id="settings-cancel-btn" class="btn" type="button">Cancel</button>
@@ -361,11 +393,12 @@
       </div>
 
       <div class="help-section">
-        <h3>5. Workspace, Attachments, Git Diffs, Skills &amp; MCP</h3>
+        <h3>5. Workspace, Attachments, Git Diffs, Skills, Bundles &amp; Multimedia</h3>
         <p>
           Set a <strong>Workspace folder</strong> (or click <strong>Browse…</strong> / pick from recent workspaces) to enable file-aware tooling.
           Type <code>@</code> in the composer to autocomplete and attach workspace files, or click <strong>📎</strong> / drag-and-drop / paste images and text files.
-          View modified files under <strong>Changes</strong> to inspect unified diffs or revert individual files, and toggle discovered <code>SKILL.md</code> skills and MCP servers per session.
+          View modified files under <strong>Changes</strong> to inspect unified diffs or revert individual files, filter discovered <code>SKILL.md</code> skills and MCP servers, and apply or save 1-click <strong>Skill + MCP Bundles</strong>.
+          Generated images, videos, and audio files inside the workspace or configured output folders render inline in chat, and enabling the <code>comfyui</code> MCP server surfaces local ComfyUI status and quick-start controls.
         </p>
       </div>
 

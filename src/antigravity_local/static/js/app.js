@@ -1,9 +1,12 @@
 import {
   branchSession,
   browseWorkspace,
+  deleteCapabilityBundle,
   deleteOrchestrationPreset,
   deletePromptTemplate,
   deleteSession,
+  fetchCapabilityBundles,
+  fetchComfyUiStatus,
   fetchGitDiff,
   fetchGitStatus,
   fetchLmStudioStatus,
@@ -26,8 +29,10 @@ import {
   respondToRoleRecovery,
   respondToToolApproval,
   revertGitFile,
+  saveCapabilityBundle,
   saveOrchestrationPreset,
   savePromptTemplate,
+  startComfyUi,
   startLmStudio,
   startOllama,
   stopChat,
@@ -97,6 +102,9 @@ const state = {
   mcpServers: [],
   enabledSkills: new Set(),
   enabledMcpServers: new Set(),
+  capabilitySearch: "",
+  capabilityBundles: [],
+  comfyuiBannerDismissed: false,
   isStreaming: false,
   abortController: null,
   recentWorkspaces: [],
@@ -130,6 +138,13 @@ const els = {
   refreshGitBtn: document.getElementById("refresh-git-btn"),
   gitChangesList: document.getElementById("git-changes-list"),
   refreshCapsBtn: document.getElementById("refresh-caps-btn"),
+  capSearch: document.getElementById("cap-search"),
+  capBundlesBar: document.getElementById("cap-bundles-bar"),
+  saveCapBundleBtn: document.getElementById("save-cap-bundle-btn"),
+  clearCapsBtn: document.getElementById("clear-caps-btn"),
+  comfyuiStatusRow: document.getElementById("comfyui-status-row"),
+  comfyuiStatusBadge: document.getElementById("comfyui-status-badge"),
+  sidebarStartComfyuiBtn: document.getElementById("sidebar-start-comfyui-btn"),
   skillsList: document.getElementById("skills-list"),
   mcpList: document.getElementById("mcp-list"),
   openHelpBtn: document.getElementById("open-help-btn"),
@@ -140,6 +155,12 @@ const els = {
   startLmstudioBtn: document.getElementById("start-lmstudio-btn"),
   bannerHelpBtn: document.getElementById("banner-help-btn"),
   dismissLmstudioBtn: document.getElementById("dismiss-lmstudio-btn"),
+
+  comfyuiBanner: document.getElementById("comfyui-banner"),
+  comfyuiBannerText: document.getElementById("comfyui-banner-text"),
+  startComfyuiBtn: document.getElementById("start-comfyui-btn"),
+  refreshComfyuiBtn: document.getElementById("refresh-comfyui-btn"),
+  dismissComfyuiBtn: document.getElementById("dismiss-comfyui-btn"),
 
   helpModal: document.getElementById("help-modal"),
   helpCloseBtn: document.getElementById("help-close-btn"),
@@ -234,6 +255,9 @@ const els = {
   addCustomEpBtn: document.getElementById("add-custom-ep-btn"),
   settingLitertBackend: document.getElementById("setting-litert-backend"),
   settingLitertPaths: document.getElementById("setting-litert-paths"),
+  settingComfyuiUrl: document.getElementById("setting-comfyui-url"),
+  settingComfyuiDir: document.getElementById("setting-comfyui-dir"),
+  settingMediaOutputDirs: document.getElementById("setting-media-output-dirs"),
   settingsError: document.getElementById("settings-error"),
   settingsCancelBtn: document.getElementById("settings-cancel-btn"),
   settingsSaveBtn: document.getElementById("settings-save-btn"),
@@ -884,7 +908,13 @@ function renderSessionMessages() {
         attachments: msg.attachments || [],
       });
     } else {
-      renderSavedAssistantMessage(els.chatLog, msg, index, state.models);
+      renderSavedAssistantMessage(
+        els.chatLog,
+        msg,
+        index,
+        state.models,
+        els.workspaceInput.value.trim()
+      );
     }
   });
 }
@@ -1059,11 +1089,32 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
     model: usedModel,
     provider: usedProvider,
     models: state.models,
+    workspace: workspacePath || "",
   });
 
   state.abortController = new AbortController();
   setStreamingUI(true);
-  setStatus("Streaming response…");
+  let activeStatusBase = "Streaming response…";
+  const turnStartWallMs = Date.now();
+
+  function formatTurnElapsed(ms) {
+    const sec = Math.max(0, Math.floor(ms / 1000));
+    if (sec < 60) return `${sec}s`;
+    const mins = Math.floor(sec / 60);
+    const rem = sec % 60;
+    return `${mins}m ${String(rem).padStart(2, "0")}s`;
+  }
+
+  function updateElapsedStatus(elapsedMs = Date.now() - turnStartWallMs) {
+    if (elapsedMs >= 5000) {
+      setStatus(`${activeStatusBase} (${formatTurnElapsed(elapsedMs)})`);
+    } else {
+      setStatus(activeStatusBase);
+    }
+  }
+
+  setStatus(activeStatusBase);
+  const elapsedTimerId = setInterval(() => updateElapsedStatus(), 1000);
 
   const streamStartMs = performance.now();
   let firstTokenMs = null;
@@ -1111,7 +1162,8 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
         },
         onToolStart: (data) => {
           assistant.addToolStart(data);
-          setStatus(`Running tool: ${data.name}…`);
+          activeStatusBase = `Running tool: ${data.name}…`;
+          updateElapsedStatus();
         },
         onToolApprovalRequired: (data) => {
           setStatus(`Approval required for tool: ${data.name}`);
@@ -1140,7 +1192,8 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
         },
         onToolEnd: (data) => {
           assistant.completeToolCall(data);
-          setStatus("Streaming response…");
+          activeStatusBase = "Streaming response…";
+          updateElapsedStatus();
           refreshGitChanges();
         },
         onPlanApprovalRequired: (data) => {
@@ -1213,6 +1266,9 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
           applyFinalTelemetry(data);
           assistant.setTelemetry(data);
         },
+        onHeartbeat: (data) => {
+          updateElapsedStatus(data?.elapsed_ms);
+        },
         onSession: (info) => {
           localStorage.setItem("agl_active_session", info.session_id);
           if (userCard && info.user_message_id) {
@@ -1263,6 +1319,7 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
       setStatus(err.message);
     }
   } finally {
+    clearInterval(elapsedTimerId);
     state.abortController = null;
     setStreamingUI(false);
     els.promptInput.focus();
@@ -1328,12 +1385,25 @@ function openSettingsModal() {
   if (els.settingLitertPaths) {
     els.settingLitertPaths.value = (state.settings.litert_model_paths || []).join("\n");
   }
+  if (els.settingComfyuiUrl) {
+    els.settingComfyuiUrl.value = state.settings.comfyui_url || "http://127.0.0.1:8188";
+  }
+  if (els.settingComfyuiDir) {
+    els.settingComfyuiDir.value = state.settings.comfyui_dir || "";
+  }
+  if (els.settingMediaOutputDirs) {
+    els.settingMediaOutputDirs.value = (state.settings.media_output_dirs || []).join("\n");
+  }
   els.settingsModal.classList.remove("hidden");
 }
 
 async function saveSettingsModal() {
   els.settingsError.textContent = "";
   const litertPaths = (els.settingLitertPaths?.value || "")
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const mediaOutputDirs = (els.settingMediaOutputDirs?.value || "")
     .split(/\r?\n/)
     .map((s) => s.trim())
     .filter(Boolean);
@@ -1349,13 +1419,16 @@ async function saveSettingsModal() {
     custom_endpoints: state.draftCustomEndpoints,
     litert_backend: els.settingLitertBackend?.value || "gpu",
     litert_model_paths: litertPaths,
+    comfyui_url: els.settingComfyuiUrl?.value.trim() || "http://127.0.0.1:8188",
+    comfyui_dir: els.settingComfyuiDir?.value.trim() || "",
+    media_output_dirs: mediaOutputDirs,
   };
   try {
     state.settings = await updateSettings(updated);
     els.localOnlyLock.checked = state.settings.local_only_lock;
     els.toolApprovalToggle.checked = Boolean(state.settings.require_tool_approval);
     els.settingsModal.classList.add("hidden");
-    await refreshModels(true);
+    await Promise.all([refreshModels(true), syncComfyUiStatus()]);
   } catch (err) {
     els.settingsError.textContent = err.message;
   }
@@ -1421,12 +1494,173 @@ function openModelManagerModal() {
   refreshModelManagerModal();
 }
 
+function isComfyUiMcpEnabled() {
+  for (const name of state.enabledMcpServers) {
+    if (String(name).toLowerCase() === "comfyui") return true;
+  }
+  return false;
+}
+
+async function syncComfyUiStatus() {
+  const enabled = isComfyUiMcpEnabled();
+  if (!enabled) {
+    els.comfyuiStatusRow?.classList.add("hidden");
+    els.comfyuiBanner?.classList.add("hidden");
+    return;
+  }
+  els.comfyuiStatusRow?.classList.remove("hidden");
+  if (els.comfyuiStatusBadge) {
+    els.comfyuiStatusBadge.textContent = "ComfyUI: checking…";
+    els.comfyuiStatusBadge.className = "comfyui-status-pill";
+  }
+  try {
+    const status = await fetchComfyUiStatus();
+    if (status.online) {
+      if (els.comfyuiStatusBadge) {
+        els.comfyuiStatusBadge.textContent = "ComfyUI: online";
+        els.comfyuiStatusBadge.className = "comfyui-status-pill online";
+      }
+      els.sidebarStartComfyuiBtn?.classList.add("hidden");
+      els.comfyuiBanner?.classList.add("hidden");
+      return;
+    }
+    if (els.comfyuiStatusBadge) {
+      els.comfyuiStatusBadge.textContent = "ComfyUI: offline";
+      els.comfyuiStatusBadge.className = "comfyui-status-pill offline";
+    }
+    els.sidebarStartComfyuiBtn?.classList.toggle("hidden", !status.can_autostart);
+    if (!state.comfyuiBannerDismissed && els.comfyuiBanner) {
+      els.comfyuiBannerText.textContent = status.can_autostart
+        ? `ComfyUI is offline at ${status.url}. Start ComfyUI now?`
+        : `ComfyUI is offline at ${status.url}. Start ComfyUI manually or configure its folder in Settings.`;
+      els.startComfyuiBtn?.classList.toggle("hidden", !status.can_autostart);
+      els.comfyuiBanner.classList.remove("hidden");
+    }
+  } catch {
+    if (els.comfyuiStatusBadge) {
+      els.comfyuiStatusBadge.textContent = "ComfyUI: unknown";
+      els.comfyuiStatusBadge.className = "comfyui-status-pill";
+    }
+  }
+}
+
+async function handleStartComfyUi() {
+  if (els.startComfyuiBtn) els.startComfyuiBtn.disabled = true;
+  if (els.sidebarStartComfyuiBtn) els.sidebarStartComfyuiBtn.disabled = true;
+  if (els.comfyuiBannerText) {
+    els.comfyuiBannerText.textContent = "Starting ComfyUI…";
+  }
+  try {
+    const res = await startComfyUi();
+    setStatus(res.message || "ComfyUI start requested.");
+    if (els.comfyuiBannerText) {
+      els.comfyuiBannerText.textContent = res.message || "ComfyUI start requested.";
+    }
+    await syncComfyUiStatus();
+  } catch (err) {
+    setStatus(err.message);
+    if (els.comfyuiBannerText) els.comfyuiBannerText.textContent = err.message;
+  } finally {
+    if (els.startComfyuiBtn) els.startComfyuiBtn.disabled = false;
+    if (els.sidebarStartComfyuiBtn) els.sidebarStartComfyuiBtn.disabled = false;
+  }
+}
+
+function applyCapabilityBundle(bundle) {
+  if (!bundle) return;
+  state.enabledSkills.clear();
+  state.enabledMcpServers.clear();
+
+  const skillTargets = new Set(
+    (bundle.skills || []).map((s) => String(s).trim().toLowerCase()).filter(Boolean)
+  );
+  for (const s of state.skills) {
+    if (
+      skillTargets.has(String(s.name).toLowerCase()) ||
+      skillTargets.has(String(s.path).toLowerCase())
+    ) {
+      state.enabledSkills.add(s.path);
+    }
+  }
+
+  const mcpTargets = new Set(
+    (bundle.mcp_servers || []).map((m) => String(m).trim().toLowerCase()).filter(Boolean)
+  );
+  for (const m of state.mcpServers) {
+    if (mcpTargets.has(String(m.name).toLowerCase())) {
+      state.enabledMcpServers.add(m.name);
+    }
+  }
+
+  renderCapabilities();
+  syncComfyUiStatus();
+  setStatus(`Applied bundle: ${bundle.name}`);
+}
+
+function renderCapabilityBundles() {
+  if (!els.capBundlesBar) return;
+  els.capBundlesBar.innerHTML = "";
+  for (const b of state.capabilityBundles) {
+    const wrap = document.createElement("span");
+    wrap.className = "cap-bundle-pill-wrap";
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cap-bundle-pill";
+    btn.textContent = b.name;
+    btn.title = b.description || `${(b.skills || []).length} skills, ${(b.mcp_servers || []).length} MCP`;
+    btn.addEventListener("click", () => applyCapabilityBundle(b));
+    wrap.appendChild(btn);
+
+    if (!b.builtin) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "cap-bundle-del";
+      delBtn.textContent = "×";
+      delBtn.title = `Delete bundle "${b.name}"`;
+      delBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        try {
+          await deleteCapabilityBundle(b.id);
+          await refreshCapabilityBundles();
+        } catch (err) {
+          setStatus(err.message);
+        }
+      });
+      wrap.appendChild(delBtn);
+    }
+
+    els.capBundlesBar.appendChild(wrap);
+  }
+}
+
+async function refreshCapabilityBundles() {
+  try {
+    const data = await fetchCapabilityBundles();
+    state.capabilityBundles = data.bundles || [];
+    renderCapabilityBundles();
+  } catch {
+    // Non-fatal
+  }
+}
+
 function renderCapabilities() {
+  const needle = (state.capabilitySearch || "").trim().toLowerCase();
+
   els.skillsList.innerHTML = "";
+  const filteredSkills = state.skills.filter((s) => {
+    if (!needle) return true;
+    return (
+      String(s.name || "").toLowerCase().includes(needle) ||
+      String(s.description || "").toLowerCase().includes(needle)
+    );
+  });
   if (!state.skills.length) {
     els.skillsList.innerHTML = `<span class="muted small">No skills found</span>`;
+  } else if (!filteredSkills.length) {
+    els.skillsList.innerHTML = `<span class="muted small">No matching skills</span>`;
   } else {
-    for (const s of state.skills) {
+    for (const s of filteredSkills) {
       const label = document.createElement("label");
       label.className = "cap-item";
       label.title = s.description || s.path;
@@ -1445,10 +1679,19 @@ function renderCapabilities() {
   }
 
   els.mcpList.innerHTML = "";
+  const filteredMcp = state.mcpServers.filter((m) => {
+    if (!needle) return true;
+    return (
+      String(m.name || "").toLowerCase().includes(needle) ||
+      String(m.detail || "").toLowerCase().includes(needle)
+    );
+  });
   if (!state.mcpServers.length) {
     els.mcpList.innerHTML = `<span class="muted small">No MCP servers configured</span>`;
+  } else if (!filteredMcp.length) {
+    els.mcpList.innerHTML = `<span class="muted small">No matching MCP servers</span>`;
   } else {
-    for (const m of state.mcpServers) {
+    for (const m of filteredMcp) {
       const label = document.createElement("label");
       label.className = "cap-item";
       label.title = `${m.transport}: ${m.detail}`;
@@ -1458,6 +1701,7 @@ function renderCapabilities() {
       cb.addEventListener("change", () => {
         if (cb.checked) state.enabledMcpServers.add(m.name);
         else state.enabledMcpServers.delete(m.name);
+        syncComfyUiStatus();
       });
       const span = document.createElement("span");
       span.textContent = `${m.name} (${m.transport})`;
@@ -2285,6 +2529,43 @@ async function init() {
   els.startLmstudioBtn.addEventListener("click", handleStartLmStudio);
   els.dismissLmstudioBtn.addEventListener("click", () => els.lmstudioBanner.classList.add("hidden"));
 
+  els.capSearch?.addEventListener("input", () => {
+    state.capabilitySearch = els.capSearch.value;
+    renderCapabilities();
+  });
+  els.clearCapsBtn?.addEventListener("click", () => {
+    state.enabledSkills.clear();
+    state.enabledMcpServers.clear();
+    renderCapabilities();
+    syncComfyUiStatus();
+  });
+  els.saveCapBundleBtn?.addEventListener("click", async () => {
+    const name = window.prompt("Save current Skills & MCP selection as bundle:");
+    if (!name || !name.trim()) return;
+    const skillNames = state.skills
+      .filter((s) => state.enabledSkills.has(s.path))
+      .map((s) => s.name);
+    const mcpNames = Array.from(state.enabledMcpServers);
+    try {
+      await saveCapabilityBundle({
+        name: name.trim(),
+        skills: skillNames,
+        mcp_servers: mcpNames,
+      });
+      await refreshCapabilityBundles();
+      setStatus(`Saved bundle "${name.trim()}"`);
+    } catch (err) {
+      setStatus(err.message);
+    }
+  });
+  els.sidebarStartComfyuiBtn?.addEventListener("click", handleStartComfyUi);
+  els.startComfyuiBtn?.addEventListener("click", handleStartComfyUi);
+  els.refreshComfyuiBtn?.addEventListener("click", syncComfyUiStatus);
+  els.dismissComfyuiBtn?.addEventListener("click", () => {
+    state.comfyuiBannerDismissed = true;
+    els.comfyuiBanner?.classList.add("hidden");
+  });
+
   els.openSettingsBtn.addEventListener("click", openSettingsModal);
   els.settingsCancelBtn.addEventListener("click", () => {
     els.settingsModal.classList.add("hidden");
@@ -2367,6 +2648,7 @@ async function init() {
     refreshModels(false),
     refreshRecentWorkspaces(),
     refreshCapabilities(),
+    refreshCapabilityBundles(),
     checkLmStudioOnStartup(),
     refreshSessionList(),
     refreshOrchestrationPresets(),

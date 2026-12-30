@@ -6,6 +6,10 @@ from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 
 from antigravity_local.config import load_settings
+from antigravity_local.services.comfyui_control import (
+    get_comfyui_status,
+    start_comfyui_server,
+)
 from antigravity_local.services.discovery import discover_models
 from antigravity_local.services.lmstudio_control import (
     get_lmstudio_status,
@@ -107,6 +111,18 @@ async def ollama_status() -> dict:
 async def ollama_start() -> dict:
     """Attempt to start the local Ollama server."""
     return await start_ollama_server(load_settings())
+
+
+@router.get("/comfyui/status")
+async def comfyui_status() -> dict:
+    """Check whether local ComfyUI is online and whether it can be auto-started."""
+    return await get_comfyui_status(load_settings())
+
+
+@router.post("/comfyui/start")
+async def comfyui_start() -> dict:
+    """Attempt to start the local ComfyUI server."""
+    return await start_comfyui_server(load_settings())
 
 
 @router.post("/ollama/pull")

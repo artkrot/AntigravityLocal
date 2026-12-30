@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, status
@@ -101,6 +104,52 @@ class RoleRecoveryRequest(BaseModel):
 
 def _format_sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+SSE_HEARTBEAT_INTERVAL_SECONDS: float = 15.0
+
+
+async def _iter_with_heartbeat(
+    source: AsyncIterator[dict[str, Any]],
+    interval: float | None = None,
+) -> AsyncIterator[dict[str, Any]]:
+    """Yield items from *source*, emitting periodic heartbeat events while idle."""
+    effective_interval = (
+        SSE_HEARTBEAT_INTERVAL_SECONDS if interval is None else interval
+    )
+    start_time = time.monotonic()
+    next_task: asyncio.Task[dict[str, Any]] | None = None
+
+    try:
+        while True:
+            if next_task is None:
+                next_task = asyncio.create_task(source.__anext__())
+
+            done, _ = await asyncio.wait(
+                {next_task},
+                timeout=effective_interval,
+            )
+            if next_task not in done:
+                yield {
+                    "event": "heartbeat",
+                    "data": {
+                        "elapsed_ms": int((time.monotonic() - start_time) * 1000)
+                    },
+                }
+                continue
+
+            try:
+                item = next_task.result()
+            except StopAsyncIteration:
+                next_task = None
+                break
+            next_task = None
+            yield item
+    finally:
+        if next_task is not None and not next_task.done():
+            next_task.cancel()
+            with suppress(asyncio.CancelledError, StopAsyncIteration):
+                await next_task
 
 
 def _record_tool_event(
@@ -287,17 +336,19 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
             tool_calls_by_id: dict[str, ToolCallRecord] = {}
             tool_call_order: list[str] = []
             last_telemetry: dict[str, Any] | None = None
-            async for item in agent_manager.stream_orchestration(
-                session_id=payload.session_id,
-                message=augmented_message,
-                orchestration=payload.orchestration,
-                settings=settings,
-                workspace=payload.workspace,
-                skills_paths=payload.enabled_skills or None,
-                mcp_servers=sdk_mcp_servers or None,
-                history=prior_history,
-                require_tool_approval=payload.require_tool_approval,
-                images=sdk_images or None,
+            async for item in _iter_with_heartbeat(
+                agent_manager.stream_orchestration(
+                    session_id=payload.session_id,
+                    message=augmented_message,
+                    orchestration=payload.orchestration,
+                    settings=settings,
+                    workspace=payload.workspace,
+                    skills_paths=payload.enabled_skills or None,
+                    mcp_servers=sdk_mcp_servers or None,
+                    history=prior_history,
+                    require_tool_approval=payload.require_tool_approval,
+                    images=sdk_images or None,
+                )
             ):
                 ev = item["event"]
                 data = item["data"]
@@ -345,6 +396,7 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
             headers={
                 "Cache-Control": "no-cache",
                 "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
             },
         )
     else:
@@ -398,23 +450,25 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
         tool_calls_by_id: dict[str, ToolCallRecord] = {}
         tool_call_order: list[str] = []
         last_telemetry: dict[str, Any] | None = None
-        async for item in agent_manager.stream_chat(
-            session_id=payload.session_id,
-            message=augmented_message,
-            model=target_model,
-            provider=target_provider,
-            base_url=resolved_url,
-            settings=settings,
-            workspace=payload.workspace,
-            skills_paths=payload.enabled_skills or None,
-            mcp_servers=sdk_mcp_servers or None,
-            history=prior_history,
-            mcp_server_names=payload.enabled_mcp_servers or None,
-            require_tool_approval=payload.require_tool_approval,
-            images=sdk_images or None,
-            system_prompt=effective_system_prompt,
-            temperature=effective_temperature,
-            max_tokens=effective_max_tokens,
+        async for item in _iter_with_heartbeat(
+            agent_manager.stream_chat(
+                session_id=payload.session_id,
+                message=augmented_message,
+                model=target_model,
+                provider=target_provider,
+                base_url=resolved_url,
+                settings=settings,
+                workspace=payload.workspace,
+                skills_paths=payload.enabled_skills or None,
+                mcp_servers=sdk_mcp_servers or None,
+                history=prior_history,
+                mcp_server_names=payload.enabled_mcp_servers or None,
+                require_tool_approval=payload.require_tool_approval,
+                images=sdk_images or None,
+                system_prompt=effective_system_prompt,
+                temperature=effective_temperature,
+                max_tokens=effective_max_tokens,
+            )
         ):
             ev = item["event"]
             data = item["data"]
@@ -462,6 +516,7 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
         },
     )
 

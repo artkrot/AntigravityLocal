@@ -53,6 +53,52 @@ function isSafeLinkUrl(url) {
   return /^(https?:\/\/|mailto:)/i.test(trimmed);
 }
 
+const IMAGE_MEDIA_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]);
+const VIDEO_MEDIA_EXTS = new Set([".mp4", ".webm", ".mov", ".mkv"]);
+const AUDIO_MEDIA_EXTS = new Set([".mp3", ".wav", ".ogg", ".flac", ".m4a", ".opus", ".aac"]);
+
+export function detectMediaKind(pathStr) {
+  const clean = String(pathStr || "").trim().split(/[?#]/)[0].toLowerCase();
+  const dot = clean.lastIndexOf(".");
+  if (dot < 0) return null;
+  const ext = clean.slice(dot);
+  if (IMAGE_MEDIA_EXTS.has(ext)) return "image";
+  if (VIDEO_MEDIA_EXTS.has(ext)) return "video";
+  if (AUDIO_MEDIA_EXTS.has(ext)) return "audio";
+  return null;
+}
+
+export function buildLocalMediaUrl(pathStr, workspace = "") {
+  const qs = new URLSearchParams({ path: String(pathStr || "").trim() });
+  if (workspace && String(workspace).trim()) {
+    qs.set("workspace", String(workspace).trim());
+  }
+  return `/api/workspace/media?${qs.toString()}`;
+}
+
+export function extractLocalMediaPaths(text) {
+  if (!text) return [];
+  const source = String(text);
+  const found = [];
+  const seen = new Set();
+
+  const mediaRe =
+    /(?:file:\/\/\/?[^\s"'`<>()]+|[A-Za-z]:[\\/][^\s"'`<>()\r\n]+?\.(?:png|jpe?g|webp|gif|bmp|mp4|webm|mov|mkv|mp3|wav|ogg|flac|m4a|opus|aac)|(?:^|[\s"'`(])((?:\/|\.{0,2}\/)?(?:[^\s"'`<>()\r\n\\/]+[\\/])*[^\s"'`<>()\r\n\\/]+\.(?:png|jpe?g|webp|gif|bmp|mp4|webm|mov|mkv|mp3|wav|ogg|flac|m4a|opus|aac)))/gi;
+
+  let match;
+  while ((match = mediaRe.exec(source)) !== null) {
+    const raw = (match[1] || match[0] || "").trim().replace(/^["'`(]+|["'`),.;:]+$/g, "");
+    if (!raw || /^https?:\/\//i.test(raw)) continue;
+    const kind = detectMediaKind(raw);
+    if (!kind) continue;
+    const key = raw.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found.push({ path: raw, kind });
+  }
+  return found;
+}
+
 function renderInline(escapedText) {
   const inlineCodes = [];
   let text = escapedText.replace(/`([^`]+)`/g, (_, code) => {
@@ -360,6 +406,7 @@ export function createAssistantMessage(container, meta = {}) {
     </details>
     <div class="tool-calls-list hidden"></div>
     <div class="msg-body"><span class="muted">Waiting for response…</span></div>
+    <div class="msg-media-gallery hidden"></div>
     <div class="orch-gate-slot hidden"></div>
     <div class="msg-telemetry hidden"></div>
   `;
@@ -370,6 +417,7 @@ export function createAssistantMessage(container, meta = {}) {
   const thoughtsContent = card.querySelector(".thoughts-content");
   const toolCallsList = card.querySelector(".tool-calls-list");
   const bodyEl = card.querySelector(".msg-body");
+  const mediaGallery = card.querySelector(".msg-media-gallery");
   const orchGateSlot = card.querySelector(".orch-gate-slot");
   const telemetryEl = card.querySelector(".msg-telemetry");
 
@@ -377,6 +425,98 @@ export function createAssistantMessage(container, meta = {}) {
   let answerText = "";
   const toolCardMap = new Map();
   const toolRecords = [];
+  const toolTimers = new Map();
+  const renderedMediaKeys = new Set();
+  const workspace = meta.workspace || "";
+
+  function formatElapsedSeconds(ms) {
+    const sec = Math.max(0, Math.floor(ms / 1000));
+    if (sec < 60) return `${sec}s`;
+    const mins = Math.floor(sec / 60);
+    const rem = sec % 60;
+    return `${mins}m ${String(rem).padStart(2, "0")}s`;
+  }
+
+  function startToolTimer(callId, durEl) {
+    if (toolTimers.has(callId) || !durEl) return;
+    const startedAt = Date.now();
+    durEl.textContent = "0s";
+    const id = setInterval(() => {
+      durEl.textContent = formatElapsedSeconds(Date.now() - startedAt);
+    }, 1000);
+    toolTimers.set(callId, id);
+  }
+
+  function stopToolTimer(callId) {
+    const id = toolTimers.get(callId);
+    if (id !== undefined) {
+      clearInterval(id);
+      toolTimers.delete(callId);
+    }
+  }
+
+  function stopAllToolTimers() {
+    for (const id of toolTimers.values()) {
+      clearInterval(id);
+    }
+    toolTimers.clear();
+  }
+
+  function renderMediaFromText(text) {
+    if (!mediaGallery || !text) return;
+    const items = extractLocalMediaPaths(text);
+    for (const item of items) {
+      const key = item.path.toLowerCase();
+      if (renderedMediaKeys.has(key)) continue;
+      renderedMediaKeys.add(key);
+
+      const url = buildLocalMediaUrl(item.path, workspace);
+      const fig = document.createElement("figure");
+      fig.className = "media-preview-card";
+
+      let mediaEl;
+      if (item.kind === "image") {
+        mediaEl = document.createElement("img");
+        mediaEl.className = "media-preview-img";
+        mediaEl.src = url;
+        mediaEl.alt = item.path;
+        mediaEl.loading = "lazy";
+      } else if (item.kind === "video") {
+        mediaEl = document.createElement("video");
+        mediaEl.className = "media-preview-video";
+        mediaEl.src = url;
+        mediaEl.controls = true;
+        mediaEl.preload = "metadata";
+      } else {
+        mediaEl = document.createElement("audio");
+        mediaEl.className = "media-preview-audio";
+        mediaEl.src = url;
+        mediaEl.controls = true;
+        mediaEl.preload = "metadata";
+      }
+
+      mediaEl.addEventListener("error", () => {
+        fig.remove();
+        if (!mediaGallery.children.length) {
+          mediaGallery.classList.add("hidden");
+        }
+      });
+
+      const caption = document.createElement("figcaption");
+      caption.className = "media-preview-caption";
+      const link = document.createElement("a");
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = item.path.split(/[\\/]/).pop() || item.path;
+      link.title = item.path;
+      caption.appendChild(link);
+
+      fig.append(mediaEl, caption);
+      mediaGallery.appendChild(fig);
+      mediaGallery.classList.remove("hidden");
+    }
+  }
 
   const ALLOWED_TOOL_STATUSES = new Set([
     "running",
@@ -494,7 +634,13 @@ export function createAssistantMessage(container, meta = {}) {
       container.scrollTop = container.scrollHeight;
     },
     addToolStart(data) {
-      ensureToolEntry({ ...data, status: data.approval_required ? "approval" : "running" });
+      const entry = ensureToolEntry({
+        ...data,
+        status: data.approval_required ? "approval" : "running",
+      });
+      if (!data.approval_required && (data.duration_ms === null || data.duration_ms === undefined)) {
+        startToolTimer(entry.record.call_id, entry.el.querySelector(".tool-duration"));
+      }
     },
     requestToolApproval(data, onDecision) {
       const entry = ensureToolEntry({ ...data, approval_required: true, status: "approval" });
@@ -541,6 +687,7 @@ export function createAssistantMessage(container, meta = {}) {
     },
     completeToolCall(data) {
       const entry = ensureToolEntry(data);
+      stopToolTimer(entry.record.call_id);
       const finalStatus = data.status || (data.error ? "error" : "completed");
       entry.record.status = finalStatus;
       entry.record.output = data.output ?? null;
@@ -567,6 +714,7 @@ export function createAssistantMessage(container, meta = {}) {
         outLabel.textContent = "Output";
         outCode.textContent = data.output;
         outCode.classList.remove("error-text");
+        renderMediaFromText(String(data.output));
       }
       container.scrollTop = container.scrollHeight;
     },
@@ -576,11 +724,16 @@ export function createAssistantMessage(container, meta = {}) {
       container.scrollTop = container.scrollHeight;
     },
     setError(message) {
+      stopAllToolTimers();
       bodyEl.innerHTML = `<p class="error-text">${escapeHtml(message)}</p>`;
     },
     finalize(fallbackNote) {
+      stopAllToolTimers();
       if (!answerText && fallbackNote) {
         bodyEl.innerHTML = `<p class="muted">${escapeHtml(fallbackNote)}</p>`;
+      }
+      if (answerText) {
+        renderMediaFromText(answerText);
       }
     },
     setTelemetry(data) {
@@ -794,13 +947,14 @@ export function createAssistantMessage(container, meta = {}) {
   };
 }
 
-export function renderSavedAssistantMessage(container, msg, index, models = []) {
+export function renderSavedAssistantMessage(container, msg, index, models = [], workspace = "") {
   const controller = createAssistantMessage(container, {
     id: msg.id,
     index,
     model: msg.model,
     provider: msg.provider,
     models,
+    workspace,
   });
   if (msg.thoughts) {
     controller.appendThought(msg.thoughts);
@@ -816,6 +970,7 @@ export function renderSavedAssistantMessage(container, msg, index, models = []) 
   }
   if (msg.content) {
     controller.appendToken(msg.content);
+    controller.finalize();
   } else {
     controller.finalize("(empty response)");
   }
