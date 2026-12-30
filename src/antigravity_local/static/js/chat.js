@@ -77,6 +77,22 @@ export function appendUserMessage(container, text, meta = {}) {
   }
   card.dataset.rawText = text;
 
+  const attachments = Array.isArray(meta.attachments) ? meta.attachments : [];
+  let attachmentsHtml = "";
+  if (attachments.length) {
+    const items = attachments
+      .map((att) => {
+        if (att.kind === "image" && att.previewUrl) {
+          return `<span class="msg-att-chip"><img class="msg-att-thumb" src="${escapeHtml(att.previewUrl)}" alt="${escapeHtml(att.name || "image")}" /><span>${escapeHtml(att.name || "image")}</span></span>`;
+        }
+        const icon = att.kind === "image" ? "🖼" : "📄";
+        const label = att.path || att.name || "attachment";
+        return `<span class="msg-att-chip">${icon} ${escapeHtml(label)}</span>`;
+      })
+      .join("");
+    attachmentsHtml = `<div class="msg-attachments">${items}</div>`;
+  }
+
   card.innerHTML = `
     <div class="msg-header">
       <div class="msg-role">You</div>
@@ -85,6 +101,7 @@ export function appendUserMessage(container, text, meta = {}) {
         <button type="button" class="msg-action-btn" data-action="branch" title="Branch conversation from here">Branch</button>
       </div>
     </div>
+    ${attachmentsHtml}
     <div class="msg-body"></div>
   `;
   card.querySelector(".msg-body").innerHTML = renderMarkdown(text);

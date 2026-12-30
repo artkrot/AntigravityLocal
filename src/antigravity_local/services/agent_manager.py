@@ -3,21 +3,26 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import contextlib
 import json
+import re
 import shutil
 import time
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal
 
-from google.antigravity import Agent, LocalAgentConfig, LocalOpenAIAgentConfig
+from google.antigravity import Agent, LocalAgentConfig, LocalOpenAIAgentConfig, types
 from google.antigravity.hooks import post_tool_call, pre_tool_call_decide
 from google.antigravity.types import BuiltinTools, HookResult, ToolCall, ToolResult
 from pydantic import BaseModel, Field
 
 from antigravity_local.config import AppSettings, is_loopback_url, resolve_gemini_api_key
+from antigravity_local.services.git_workspace import resolve_workspace_file
 
 LOCAL_PROVIDERS = frozenset({"lmstudio", "ollama", "litert"})
 DEFAULT_ORCHESTRATION_ROLES = ("planner", "executor")
@@ -158,6 +163,148 @@ def _stringify_tool_output(result: Any, max_len: int = 8000) -> str:
     if len(text) > max_len:
         return text[:max_len] + "\n... [truncated]"
     return text
+
+
+_MAX_FILE_ATTACHMENT_CHARS = 32_000
+_MAX_IMAGE_BYTES = 10 * 1024 * 1024
+_AT_FILE_RE = re.compile(r"(?<!\S)@([A-Za-z0-9_./\\-]+)")
+
+
+class ChatAttachment(BaseModel):
+    """User-supplied file or image attachment for a chat turn."""
+
+    kind: Literal["image", "file"]
+    name: str = Field(min_length=1)
+    mime_type: str | None = Field(default=None)
+    data_base64: str | None = Field(default=None)
+    path: str | None = Field(default=None)
+    content: str | None = Field(default=None)
+
+
+def _read_workspace_text_snippet(target: Path, max_chars: int = _MAX_FILE_ATTACHMENT_CHARS) -> str:
+    raw = target.read_bytes()
+    if b"\x00" in raw[:8192]:
+        return "[Binary file omitted]"
+    text = raw.decode("utf-8", errors="replace")
+    if len(text) > max_chars:
+        return text[:max_chars] + "\n... [truncated]"
+    return text
+
+
+def prepare_attachments(
+    message: str,
+    attachments: list[ChatAttachment],
+    workspace: str | None,
+) -> tuple[str, list[types.Image], list[dict[str, Any]]]:
+    """Validate and expand `@file` references and image attachments for a chat turn."""
+    file_blocks: list[str] = []
+    seen_paths: set[str] = set()
+    sdk_images: list[types.Image] = []
+    persisted_meta: list[dict[str, Any]] = []
+
+    for att in attachments:
+        if att.kind == "file":
+            if att.path:
+                if not workspace:
+                    raise ValueError(
+                        f"Workspace must be set to attach workspace file '{att.path}'."
+                    )
+                target = resolve_workspace_file(workspace, att.path)
+                if not target.is_file():
+                    raise ValueError(f"Workspace file not found: {att.path}")
+                rel_key = att.path.replace("\\", "/")
+                if rel_key not in seen_paths:
+                    seen_paths.add(rel_key)
+                    snippet = _read_workspace_text_snippet(target)
+                    file_blocks.append(f"### File: {rel_key}\n```\n{snippet}\n```")
+                persisted_meta.append(
+                    {
+                        "kind": "file",
+                        "name": att.name,
+                        "mime_type": att.mime_type or "text/plain",
+                        "path": rel_key,
+                    }
+                )
+            elif att.content is not None:
+                text = att.content
+                if len(text) > _MAX_FILE_ATTACHMENT_CHARS:
+                    text = text[:_MAX_FILE_ATTACHMENT_CHARS] + "\n... [truncated]"
+                file_blocks.append(f"### File: {att.name}\n```\n{text}\n```")
+                persisted_meta.append(
+                    {
+                        "kind": "file",
+                        "name": att.name,
+                        "mime_type": att.mime_type or "text/plain",
+                        "path": None,
+                    }
+                )
+        elif att.kind == "image":
+            raw_b64 = (att.data_base64 or "").strip()
+            mime = (att.mime_type or "").strip().lower()
+            if raw_b64.startswith("data:"):
+                header, _, b64_part = raw_b64.partition(",")
+                if not b64_part:
+                    raise ValueError(f"Invalid data URL for image '{att.name}'.")
+                if not mime and ";" in header:
+                    mime = header[5:].split(";", 1)[0].strip().lower()
+                raw_b64 = b64_part
+            if not mime:
+                mime = "image/png"
+            if mime not in types.SUPPORTED_IMAGE_MIMES:
+                supported = ", ".join(sorted(types.SUPPORTED_IMAGE_MIMES))
+                raise ValueError(
+                    f"Unsupported image MIME type '{mime}' for '{att.name}'. Supported: {supported}"
+                )
+            try:
+                raw_bytes = base64.b64decode(raw_b64, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise ValueError(f"Invalid base64 image data for '{att.name}'.") from exc
+            if not raw_bytes:
+                raise ValueError(f"Image '{att.name}' is empty.")
+            if len(raw_bytes) > _MAX_IMAGE_BYTES:
+                raise ValueError(f"Image '{att.name}' exceeds 10 MB limit.")
+            sdk_images.append(
+                types.Image(data=raw_bytes, mime_type=mime, description=att.name)
+            )
+            persisted_meta.append(
+                {
+                    "kind": "image",
+                    "name": att.name,
+                    "mime_type": mime,
+                    "path": None,
+                }
+            )
+
+    if workspace and message:
+        for match in _AT_FILE_RE.findall(message):
+            rel_candidate = match.replace("\\", "/").rstrip(".,;:!?)")
+            if not rel_candidate or rel_candidate in seen_paths:
+                continue
+            try:
+                target = resolve_workspace_file(workspace, rel_candidate)
+            except ValueError:
+                continue
+            if target.is_file():
+                seen_paths.add(rel_candidate)
+                snippet = _read_workspace_text_snippet(target)
+                file_blocks.append(f"### File: {rel_candidate}\n```\n{snippet}\n```")
+                persisted_meta.append(
+                    {
+                        "kind": "file",
+                        "name": target.name,
+                        "mime_type": "text/plain",
+                        "path": rel_candidate,
+                    }
+                )
+
+    base_text = message.strip()
+    if file_blocks:
+        files_section = "Attached workspace files:\n\n" + "\n\n".join(file_blocks)
+        augmented_text = f"{files_section}\n\n{base_text}" if base_text else files_section
+    else:
+        augmented_text = base_text or "Please inspect the attached image(s)."
+
+    return augmented_text, sdk_images, persisted_meta
 
 
 class OrchestrationRoleConfig(BaseModel):
@@ -735,7 +882,7 @@ class AgentManager:
     async def _stream_agent_with_bridge(
         self,
         agent: Any,
-        prompt: str,
+        prompt: str | list[Any],
         bridge: _SessionHookBridge,
         *,
         require_approval: bool,
@@ -799,6 +946,7 @@ class AgentManager:
         history: list[dict[str, str]] | None = None,
         mcp_server_names: list[str] | None = None,
         require_tool_approval: bool | None = None,
+        images: list[types.Image] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Run an Agent turn and yield structured SSE event dicts."""
         resolved_url = _resolve_base_url(provider, base_url, settings)
@@ -817,8 +965,10 @@ class AgentManager:
         prior_history = history or []
         try:
             if provider.strip().lower() == "agy":
-                prompt = format_history_prompt(prior_history, message)
-                async for chunk in self._stream_agy(prompt, model, workspace=workspace):
+                prompt_text = format_history_prompt(prior_history, message)
+                if images:
+                    prompt_text += f"\n\n[{len(images)} image attachment(s) omitted in agy CLI mode]"
+                async for chunk in self._stream_agy(prompt_text, model, workspace=workspace):
                     if chunk:
                         yield {"event": "token", "data": {"text": chunk}}
             else:
@@ -835,7 +985,7 @@ class AgentManager:
                 bridge = self._hook_bridges.get(session_id)
                 if entry is not None and entry.signature == signature and bridge is not None:
                     agent = entry.agent
-                    prompt = message
+                    prompt_text = message
                 else:
                     await self.reset_session(session_id)
                     bridge = _SessionHookBridge()
@@ -857,11 +1007,14 @@ class AgentManager:
                         agent=agent,
                         signature=signature,
                     )
-                    prompt = format_history_prompt(prior_history, message)
+                    prompt_text = format_history_prompt(prior_history, message)
 
+                chat_prompt: str | list[Any] = (
+                    [prompt_text, *images] if images else prompt_text
+                )
                 async for event in self._stream_agent_with_bridge(
                     agent,
-                    prompt,
+                    chat_prompt,
                     bridge,
                     require_approval=effective_approval,
                 ):
@@ -894,6 +1047,7 @@ class AgentManager:
         mcp_servers: list[Any] | None,
         effective_approval: bool,
         timeout_seconds: float,
+        images: list[types.Image] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Execute one timed attempt for an orchestration role."""
         resolved_url = _resolve_base_url(provider, base_url, settings)
@@ -907,6 +1061,8 @@ class AgentManager:
                         f"System instructions:\n{role_cfg.system_prompt.strip()}\n\n"
                         f"{role_prompt}"
                     )
+                if images:
+                    agy_prompt += f"\n\n[{len(images)} image attachment(s) omitted in agy CLI mode]"
                 async for chunk in self._stream_agy(
                     agy_prompt,
                     model,
@@ -928,10 +1084,13 @@ class AgentManager:
                     hooks=hooks,
                     system_instructions=role_cfg.system_prompt,
                 )
+                chat_prompt: str | list[Any] = (
+                    [role_prompt, *images] if images else role_prompt
+                )
                 async with Agent(config=config) as agent:
                     async for event in self._stream_agent_with_bridge(
                         agent,
-                        role_prompt,
+                        chat_prompt,
                         bridge,
                         require_approval=effective_approval,
                         role=role_cfg.role,
@@ -949,6 +1108,7 @@ class AgentManager:
         mcp_servers: list[Any] | None = None,
         history: list[dict[str, str]] | None = None,
         require_tool_approval: bool | None = None,
+        images: list[types.Image] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Execute assigned orchestration roles with plan gates, retries, and fallbacks."""
         enforce_orchestration_privacy(settings, orchestration)
@@ -1039,6 +1199,7 @@ class AgentManager:
                             mcp_servers=mcp_servers,
                             effective_approval=effective_approval,
                             timeout_seconds=timeout_s,
+                            images=images if idx == 0 else None,
                         ):
                             if event["event"] == "token":
                                 role_chunks.append(event["data"].get("text", ""))

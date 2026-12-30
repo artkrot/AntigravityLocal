@@ -57,6 +57,7 @@ class ChatMessage(BaseModel):
     content: str
     thoughts: str | None = Field(default=None)
     tool_calls: list[ToolCallRecord] = Field(default_factory=list)
+    attachments: list[dict[str, Any]] = Field(default_factory=list)
     model: str | None = Field(default=None)
     provider: str | None = Field(default=None)
     created_at: str = Field(default_factory=_utc_now_iso)
