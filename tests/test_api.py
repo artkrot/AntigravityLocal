@@ -112,3 +112,18 @@ def test_chat_stream_sse_formatting_and_stop(
     stop_resp = client.post("/api/chat/stop", json={"session_id": "s1"})
     assert stop_resp.status_code == 200
     assert stop_resp.json() == {"stopped": True}
+
+
+def test_static_web_ui_served() -> None:
+    client = TestClient(create_app())
+
+    index_resp = client.get("/")
+    assert index_resp.status_code == 200
+    assert "text/html" in index_resp.headers["content-type"]
+    assert "Antigravity Local" in index_resp.text
+
+    css_resp = client.get("/styles.css")
+    assert css_resp.status_code == 200
+
+    app_js_resp = client.get("/js/app.js")
+    assert app_js_resp.status_code == 200
