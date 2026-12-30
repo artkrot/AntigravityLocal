@@ -1,0 +1,201 @@
+"""Agent lifecycle management, privacy enforcement, and SSE streaming."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from typing import Any, Literal
+
+from google.antigravity import Agent, LocalOpenAIAgentConfig
+from pydantic import BaseModel, Field
+
+from antigravity_local.config import AppSettings, is_loopback_url
+
+LOCAL_PROVIDERS = frozenset({"lmstudio", "ollama", "litert"})
+DEFAULT_ORCHESTRATION_ROLES = ("planner", "executor")
+
+
+class OrchestrationRoleConfig(BaseModel):
+    """Model assignment for a single orchestration role."""
+
+    role: str = Field(min_length=1)
+    model: str | None = Field(default=None)
+    provider: str | None = Field(default=None)
+    base_url: str | None = Field(default=None)
+
+
+class OrchestrationConfig(BaseModel):
+    """Hybrid orchestration configuration across multiple agent roles."""
+
+    enabled: bool = Field(default=False)
+    roles: list[OrchestrationRoleConfig] = Field(default_factory=list)
+
+
+class PrivacyViolationError(Exception):
+    """Raised when a request violates the active Local-Only Lock."""
+
+
+def get_missing_orchestration_roles(orchestration: OrchestrationConfig) -> list[str]:
+    """Return role names that still need a model/provider selection."""
+    if not orchestration.enabled:
+        return []
+    if not orchestration.roles:
+        return list(DEFAULT_ORCHESTRATION_ROLES)
+    return [
+        r.role
+        for r in orchestration.roles
+        if not r.model or not r.provider
+    ]
+
+
+def _is_entry_local(provider: str, base_url: str | None) -> bool:
+    normalized = provider.strip().lower()
+    if normalized not in LOCAL_PROVIDERS:
+        return False
+    if normalized in {"lmstudio", "ollama"}:
+        return bool(base_url and is_loopback_url(base_url))
+    return True
+
+
+def compute_privacy_mode(
+    providers: list[str],
+    base_urls: list[str | None],
+) -> Literal["local", "hybrid", "cloud"]:
+    """Classify an execution configuration as 'local', 'hybrid', or 'cloud'."""
+    if not providers:
+        return "local"
+    flags = [_is_entry_local(p, u) for p, u in zip(providers, base_urls, strict=False)]
+    if all(flags):
+        return "local"
+    if not any(flags):
+        return "cloud"
+    return "hybrid"
+
+
+def enforce_orchestration_privacy(
+    settings: AppSettings,
+    orchestration: OrchestrationConfig,
+) -> Literal["local", "hybrid", "cloud"]:
+    """Validate every assigned orchestration role against Local-Only Lock."""
+    providers: list[str] = []
+    base_urls: list[str | None] = []
+    for role in orchestration.roles:
+        if not role.provider:
+            continue
+        resolved = _resolve_base_url(role.provider, role.base_url, settings)
+        enforce_privacy(settings, role.provider, resolved)
+        providers.append(role.provider)
+        base_urls.append(resolved)
+    return compute_privacy_mode(providers, base_urls)
+
+
+def enforce_privacy(
+    settings: AppSettings,
+    provider: str,
+    base_url: str | None,
+) -> None:
+    """Validate that the target provider/URL complies with Local-Only Lock."""
+    if not settings.local_only_lock:
+        return
+    normalized_provider = provider.strip().lower()
+    if normalized_provider not in LOCAL_PROVIDERS:
+        raise PrivacyViolationError(
+            f"Provider '{provider}' is blocked while Local-Only Lock is enabled."
+        )
+    if normalized_provider in {"lmstudio", "ollama"}:
+        if not base_url or not is_loopback_url(base_url):
+            raise PrivacyViolationError(
+                f"Non-loopback URL '{base_url}' is blocked while Local-Only Lock is enabled."
+            )
+
+
+def _resolve_base_url(
+    provider: str,
+    base_url: str | None,
+    settings: AppSettings,
+) -> str | None:
+    if base_url:
+        return base_url.rstrip("/")
+    normalized = provider.strip().lower()
+    if normalized == "lmstudio":
+        return settings.lmstudio_url.rstrip("/")
+    if normalized == "ollama":
+        return settings.ollama_url.rstrip("/")
+    return None
+
+
+class AgentManager:
+    """Manages active agent streaming sessions and cancellation."""
+
+    def __init__(self) -> None:
+        self._active_tasks: dict[str, asyncio.Task[Any]] = {}
+
+    def stop(self, session_id: str) -> bool:
+        """Cancel an active streaming task for *session_id*, if any."""
+        task = self._active_tasks.get(session_id)
+        if task is not None and not task.done():
+            task.cancel()
+            return True
+        return False
+
+    def _build_config(
+        self,
+        model: str,
+        provider: str,
+        base_url: str | None,
+        settings: AppSettings,
+    ) -> LocalOpenAIAgentConfig:
+        normalized = provider.strip().lower()
+        if normalized not in {"lmstudio", "ollama"}:
+            raise ValueError(f"Unsupported provider in Milestone 1: '{provider}'")
+        config = LocalOpenAIAgentConfig(
+            model=model,
+            base_url=base_url,
+        )
+        if settings.use_lightweight_preset:
+            config = config.lightweight()
+        return config
+
+    async def stream_chat(
+        self,
+        session_id: str,
+        message: str,
+        model: str,
+        provider: str,
+        base_url: str | None,
+        settings: AppSettings,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Run an Agent turn and yield structured SSE event dicts."""
+        resolved_url = _resolve_base_url(provider, base_url, settings)
+        enforce_privacy(settings, provider, resolved_url)
+
+        current_task = asyncio.current_task()
+        if current_task is not None:
+            self._active_tasks[session_id] = current_task
+
+        try:
+            config = self._build_config(model, provider, resolved_url, settings)
+            async with Agent(config=config) as agent:
+                response = await agent.chat(message)
+
+                thoughts = getattr(response, "thoughts", None)
+                if thoughts is not None:
+                    async for thought in thoughts:
+                        if thought:
+                            yield {"event": "thought", "data": {"text": str(thought)}}
+
+                async for token in response:
+                    if token:
+                        yield {"event": "token", "data": {"text": str(token)}}
+
+            yield {"event": "done", "data": {"session_id": session_id}}
+        except asyncio.CancelledError:
+            yield {"event": "stopped", "data": {"session_id": session_id}}
+        except Exception as exc:
+            yield {"event": "error", "data": {"message": str(exc)}}
+        finally:
+            if self._active_tasks.get(session_id) is current_task:
+                self._active_tasks.pop(session_id, None)
+
+
+agent_manager = AgentManager()

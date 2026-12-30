@@ -1,0 +1,70 @@
+"""Configuration, local persistence, and loopback URL validation."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from urllib.parse import urlparse
+
+from pydantic import BaseModel, Field
+
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def is_loopback_url(url: str) -> bool:
+    """Return True if *url* targets a local loopback address."""
+    if not url:
+        return False
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return False
+    if parsed.scheme not in {"http", "https"}:
+        return False
+    host = (parsed.hostname or "").lower()
+    return host in LOOPBACK_HOSTS
+
+
+class AppSettings(BaseModel):
+    """Persisted application settings for Antigravity Local."""
+
+    lmstudio_url: str = Field(default="http://localhost:1234/v1")
+    ollama_url: str = Field(default="http://localhost:11434/v1")
+    local_only_lock: bool = Field(default=True)
+    use_lightweight_preset: bool = Field(default=True)
+    host: str = Field(default="127.0.0.1")
+    port: int = Field(default=8765)
+
+
+def get_config_dir() -> Path:
+    """Return the local config directory, respecting ANTIGRAVITY_LOCAL_CONFIG_DIR."""
+    override = os.environ.get("ANTIGRAVITY_LOCAL_CONFIG_DIR")
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".antigravity-local"
+
+
+def get_settings_path() -> Path:
+    """Return the path to settings.json."""
+    return get_config_dir() / "settings.json"
+
+
+def load_settings() -> AppSettings:
+    """Load settings from disk, returning defaults if missing or unreadable."""
+    path = get_settings_path()
+    if not path.exists():
+        return AppSettings()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return AppSettings.model_validate(data)
+    except (OSError, ValueError, TypeError):
+        return AppSettings()
+
+
+def save_settings(settings: AppSettings) -> AppSettings:
+    """Persist settings to disk and return the saved model."""
+    path = get_settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(settings.model_dump_json(indent=2), encoding="utf-8")
+    return settings
