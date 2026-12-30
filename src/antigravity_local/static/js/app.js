@@ -1,19 +1,25 @@
 import {
   branchSession,
+  browseWorkspace,
   deleteOrchestrationPreset,
   deleteSession,
+  fetchGitDiff,
+  fetchGitStatus,
   fetchLmStudioStatus,
   fetchModels,
   fetchOrchestrationPresets,
+  fetchRecentWorkspaces,
   fetchSession,
   fetchSessions,
   fetchSettings,
   fetchWorkspaceCapabilities,
+  fetchWorkspaceFiles,
   getSessionExportUrl,
   renameSession,
   respondToPlanApproval,
   respondToRoleRecovery,
   respondToToolApproval,
+  revertGitFile,
   saveOrchestrationPreset,
   startLmStudio,
   stopChat,
@@ -83,6 +89,15 @@ const state = {
   enabledMcpServers: new Set(),
   isStreaming: false,
   abortController: null,
+  recentWorkspaces: [],
+  pendingAttachments: [],
+  atMenuFiles: [],
+  atMenuIndex: 0,
+  atTokenRange: null,
+  fbCurrentPath: "",
+  fbParentPath: null,
+  gitStatus: { is_git_repo: false, branch: null, files: [] },
+  activeDiffPath: null,
 };
 
 const els = {
@@ -91,7 +106,12 @@ const els = {
   sessionList: document.getElementById("session-list"),
   sessionEmpty: document.getElementById("session-empty"),
   workspaceInput: document.getElementById("workspace-input"),
+  browseWorkspaceBtn: document.getElementById("browse-workspace-btn"),
+  recentWorkspacesSelect: document.getElementById("recent-workspaces-select"),
   workspaceStatus: document.getElementById("workspace-status"),
+  gitBranchBadge: document.getElementById("git-branch-badge"),
+  refreshGitBtn: document.getElementById("refresh-git-btn"),
+  gitChangesList: document.getElementById("git-changes-list"),
   refreshCapsBtn: document.getElementById("refresh-caps-btn"),
   skillsList: document.getElementById("skills-list"),
   mcpList: document.getElementById("mcp-list"),
@@ -124,9 +144,29 @@ const els = {
   statusLine: document.getElementById("status-line"),
   chatLog: document.getElementById("chat-log"),
   composer: document.getElementById("composer"),
+  atFileMenu: document.getElementById("at-file-menu"),
+  attachmentBar: document.getElementById("attachment-bar"),
+  fileUploadInput: document.getElementById("file-upload-input"),
+  attachFileBtn: document.getElementById("attach-file-btn"),
   promptInput: document.getElementById("prompt-input"),
   sendBtn: document.getElementById("send-btn"),
   stopBtn: document.getElementById("stop-btn"),
+
+  fbModal: document.getElementById("folder-browser-modal"),
+  fbUpBtn: document.getElementById("fb-up-btn"),
+  fbCurrentPath: document.getElementById("fb-current-path"),
+  fbRoots: document.getElementById("fb-roots"),
+  fbEntries: document.getElementById("fb-entries"),
+  fbError: document.getElementById("fb-error"),
+  fbCancelBtn: document.getElementById("fb-cancel-btn"),
+  fbSelectBtn: document.getElementById("fb-select-btn"),
+
+  diffModal: document.getElementById("git-diff-modal"),
+  diffStatusPill: document.getElementById("diff-status-pill"),
+  diffFilePath: document.getElementById("diff-file-path"),
+  diffRevertBtn: document.getElementById("diff-revert-btn"),
+  diffCloseBtn: document.getElementById("diff-close-btn"),
+  diffContent: document.getElementById("diff-content"),
 
   orchModal: document.getElementById("orchestration-modal"),
   modalPresetSelect: document.getElementById("modal-preset-select"),
@@ -766,7 +806,11 @@ function renderSessionMessages() {
   }
   state.messages.forEach((msg, index) => {
     if (msg.role === "user") {
-      appendUserMessage(els.chatLog, msg.content, { id: msg.id, index });
+      appendUserMessage(els.chatLog, msg.content, {
+        id: msg.id,
+        index,
+        attachments: msg.attachments || [],
+      });
     } else {
       renderSavedAssistantMessage(els.chatLog, msg, index, state.models);
     }
@@ -820,7 +864,17 @@ function setStreamingUI(streaming) {
 async function sendPrompt(text, { saveUserMessage = true, modelOverride = null } = {}) {
   if (state.isStreaming) return;
   const trimmed = text.trim();
-  if (!trimmed) return;
+  const attachmentsSnapshot = saveUserMessage ? [...state.pendingAttachments] : [];
+  if (!trimmed && !attachmentsSnapshot.length) return;
+
+  const apiAttachments = attachmentsSnapshot.map((att) => ({
+    kind: att.kind,
+    name: att.name,
+    mime_type: att.mime_type || null,
+    data_base64: att.data_base64 || null,
+    path: att.path || null,
+    content: att.content ?? null,
+  }));
 
   const workspacePath = els.workspaceInput.value.trim() || null;
   const enabledSkills = Array.from(state.enabledSkills);
@@ -839,6 +893,7 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
       enabled_mcp_servers: enabledMcpServers,
       save_user_message: saveUserMessage,
       require_tool_approval: Boolean(els.toolApprovalToggle.checked),
+      attachments: apiAttachments,
       orchestration: {
         enabled: true,
         roles: state.orchestrationRoles,
@@ -871,14 +926,31 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
       enabled_mcp_servers: enabledMcpServers,
       save_user_message: saveUserMessage,
       require_tool_approval: Boolean(els.toolApprovalToggle.checked),
+      attachments: apiAttachments,
     };
   }
 
   let userCard = null;
   if (saveUserMessage) {
+    state.pendingAttachments = [];
+    renderAttachmentBar();
+    closeAtMenu();
     const userIndex = state.messages.length;
-    userCard = appendUserMessage(els.chatLog, trimmed, { index: userIndex });
-    state.messages.push({ role: "user", content: trimmed });
+    const displayMsg = trimmed || `[${attachmentsSnapshot.length} attachment(s)]`;
+    userCard = appendUserMessage(els.chatLog, displayMsg, {
+      index: userIndex,
+      attachments: attachmentsSnapshot,
+    });
+    state.messages.push({
+      role: "user",
+      content: displayMsg,
+      attachments: attachmentsSnapshot.map((a) => ({
+        kind: a.kind,
+        name: a.name,
+        mime_type: a.mime_type || null,
+        path: a.path || null,
+      })),
+    });
   }
 
   const assistantIndex = state.messages.length;
@@ -930,6 +1002,7 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
         onToolEnd: (data) => {
           assistant.completeToolCall(data);
           setStatus("Streaming response…");
+          refreshGitChanges();
         },
         onPlanApprovalRequired: (data) => {
           setStatus(`Review plan before ${data.next_role || "executor"}…`);
@@ -1018,10 +1091,12 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
         onStopped: () => {
           assistant.finalize("Generation stopped.");
           setStatus("Stopped");
+          refreshGitChanges();
         },
         onDone: () => {
           assistant.finalize("Done.");
           setStatus("Ready");
+          refreshGitChanges();
         },
         onModelSelectionRequired: (info) => {
           assistant.finalize("Waiting for orchestration model selection…");
@@ -1050,7 +1125,7 @@ async function handleSend(e) {
   e.preventDefault();
   if (state.isStreaming) return;
   const text = els.promptInput.value.trim();
-  if (!text) return;
+  if (!text && !state.pendingAttachments.length) return;
   els.promptInput.value = "";
   await sendPrompt(text, { saveUserMessage: true });
 }
@@ -1143,11 +1218,413 @@ function renderCapabilities() {
   }
 }
 
+function renderRecentWorkspaces() {
+  if (!els.recentWorkspacesSelect) return;
+  const current = els.workspaceInput.value.trim();
+  els.recentWorkspacesSelect.innerHTML = "";
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = state.recentWorkspaces.length
+    ? "Recent workspaces…"
+    : "No recent workspaces";
+  els.recentWorkspacesSelect.appendChild(placeholder);
+
+  for (const item of state.recentWorkspaces) {
+    const opt = document.createElement("option");
+    opt.value = item.path;
+    opt.textContent = item.exists ? `${item.name} — ${item.path}` : `${item.name} (missing)`;
+    if (current && item.path.toLowerCase() === current.toLowerCase()) {
+      opt.selected = true;
+    }
+    els.recentWorkspacesSelect.appendChild(opt);
+  }
+}
+
+async function refreshRecentWorkspaces() {
+  try {
+    const data = await fetchRecentWorkspaces();
+    state.recentWorkspaces = data.recent || [];
+    renderRecentWorkspaces();
+  } catch {
+    // Non-fatal
+  }
+}
+
+async function setWorkspacePath(newPath) {
+  const cleaned = (newPath || "").trim();
+  els.workspaceInput.value = cleaned;
+  localStorage.setItem("agl_workspace", cleaned);
+  await refreshCapabilities();
+}
+
+async function loadFolderBrowser(path = "") {
+  els.fbError.textContent = "";
+  try {
+    const data = await browseWorkspace(path);
+    state.fbCurrentPath = data.current_path || "";
+    state.fbParentPath = data.parent_path;
+    els.fbCurrentPath.value = state.fbCurrentPath || "This PC / Roots";
+    els.fbUpBtn.disabled = data.parent_path === null || data.parent_path === undefined;
+    els.fbSelectBtn.disabled = !state.fbCurrentPath;
+
+    els.fbRoots.innerHTML = "";
+    for (const r of data.roots || []) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn small-btn";
+      btn.textContent = r.name;
+      btn.addEventListener("click", () => loadFolderBrowser(r.path));
+      els.fbRoots.appendChild(btn);
+    }
+
+    els.fbEntries.innerHTML = "";
+    if (!data.entries || !data.entries.length) {
+      const empty = document.createElement("div");
+      empty.className = "muted small fb-empty";
+      empty.textContent = "No subdirectories";
+      els.fbEntries.appendChild(empty);
+      return;
+    }
+
+    for (const entry of data.entries) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "fb-entry";
+      const label = document.createElement("span");
+      label.textContent = `📁 ${entry.name}`;
+      row.appendChild(label);
+      if (entry.is_git) {
+        const tag = document.createElement("span");
+        tag.className = "git-tag";
+        tag.textContent = "git";
+        row.appendChild(tag);
+      }
+      row.addEventListener("click", () => loadFolderBrowser(entry.path));
+      els.fbEntries.appendChild(row);
+    }
+  } catch (err) {
+    els.fbError.textContent = err.message;
+  }
+}
+
+function renderAttachmentBar() {
+  if (!els.attachmentBar) return;
+  els.attachmentBar.innerHTML = "";
+  if (!state.pendingAttachments.length) {
+    els.attachmentBar.classList.add("hidden");
+    return;
+  }
+  els.attachmentBar.classList.remove("hidden");
+
+  state.pendingAttachments.forEach((att, idx) => {
+    const chip = document.createElement("div");
+    chip.className = "attachment-chip";
+
+    if (att.kind === "image" && att.previewUrl) {
+      const img = document.createElement("img");
+      img.className = "attachment-thumb";
+      img.src = att.previewUrl;
+      img.alt = att.name;
+      chip.appendChild(img);
+    } else {
+      const icon = document.createElement("span");
+      icon.textContent = att.kind === "image" ? "🖼" : "📄";
+      chip.appendChild(icon);
+    }
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "attachment-name";
+    nameEl.textContent = att.path || att.name;
+    nameEl.title = att.path || att.name;
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "attachment-remove";
+    removeBtn.textContent = "×";
+    removeBtn.title = "Remove attachment";
+    removeBtn.addEventListener("click", () => {
+      state.pendingAttachments.splice(idx, 1);
+      renderAttachmentBar();
+    });
+
+    chip.append(nameEl, removeBtn);
+    els.attachmentBar.appendChild(chip);
+  });
+}
+
+function addFileAttachment(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  if (file.type && file.type.startsWith("image/")) {
+    reader.onload = () => {
+      const dataUrl = String(reader.result || "");
+      const commaIdx = dataUrl.indexOf(",");
+      const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+      state.pendingAttachments.push({
+        kind: "image",
+        name: file.name || "pasted-image.png",
+        mime_type: file.type || "image/png",
+        data_base64: b64,
+        previewUrl: dataUrl,
+      });
+      renderAttachmentBar();
+    };
+    reader.readAsDataURL(file);
+  } else {
+    reader.onload = () => {
+      state.pendingAttachments.push({
+        kind: "file",
+        name: file.name || "file.txt",
+        mime_type: file.type || "text/plain",
+        content: String(reader.result || ""),
+      });
+      renderAttachmentBar();
+    };
+    reader.readAsText(file);
+  }
+}
+
+function addWorkspaceFileAttachment(relPath, name) {
+  const already = state.pendingAttachments.some(
+    (a) => a.kind === "file" && a.path === relPath
+  );
+  if (!already) {
+    state.pendingAttachments.push({
+      kind: "file",
+      name: name || relPath,
+      mime_type: "text/plain",
+      path: relPath,
+    });
+    renderAttachmentBar();
+  }
+}
+
+function closeAtMenu() {
+  state.atMenuFiles = [];
+  state.atMenuIndex = 0;
+  state.atTokenRange = null;
+  if (els.atFileMenu) {
+    els.atFileMenu.classList.add("hidden");
+    els.atFileMenu.innerHTML = "";
+  }
+}
+
+function renderAtMenu() {
+  if (!els.atFileMenu) return;
+  if (!state.atMenuFiles.length) {
+    closeAtMenu();
+    return;
+  }
+  els.atFileMenu.innerHTML = "";
+  state.atMenuFiles.forEach((f, idx) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "at-file-item" + (idx === state.atMenuIndex ? " active" : "");
+    item.setAttribute("role", "option");
+
+    const pathSpan = document.createElement("span");
+    pathSpan.className = "at-file-path";
+    pathSpan.textContent = `@${f.path}`;
+
+    const sizeSpan = document.createElement("span");
+    sizeSpan.className = "muted small";
+    sizeSpan.textContent = f.size >= 1024 ? `${(f.size / 1024).toFixed(1)} KB` : `${f.size} B`;
+
+    item.append(pathSpan, sizeSpan);
+    item.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      selectAtMenuFile(f);
+    });
+    els.atFileMenu.appendChild(item);
+  });
+  els.atFileMenu.classList.remove("hidden");
+}
+
+function selectAtMenuFile(fileEntry) {
+  if (!fileEntry || !state.atTokenRange) return;
+  const { start, end } = state.atTokenRange;
+  const val = els.promptInput.value;
+  const replacement = `@${fileEntry.path} `;
+  els.promptInput.value = val.slice(0, start) + replacement + val.slice(end);
+  const nextCaret = start + replacement.length;
+  els.promptInput.setSelectionRange(nextCaret, nextCaret);
+  addWorkspaceFileAttachment(fileEntry.path, fileEntry.name);
+  closeAtMenu();
+  els.promptInput.focus();
+}
+
+let atSearchTimer = null;
+function handleAtFileInput() {
+  const ws = els.workspaceInput.value.trim();
+  if (!ws) {
+    closeAtMenu();
+    return;
+  }
+  const caret = els.promptInput.selectionStart ?? els.promptInput.value.length;
+  const before = els.promptInput.value.slice(0, caret);
+  const match = before.match(/(?:^|\s)@([^\s]*)$/);
+  if (!match) {
+    closeAtMenu();
+    return;
+  }
+  const query = match[1];
+  const atStart = before.lastIndexOf("@");
+  state.atTokenRange = { start: atStart, end: caret };
+
+  clearTimeout(atSearchTimer);
+  atSearchTimer = setTimeout(async () => {
+    const data = await fetchWorkspaceFiles(ws, query, 12);
+    state.atMenuFiles = data.files || [];
+    state.atMenuIndex = 0;
+    renderAtMenu();
+  }, 80);
+}
+
+function renderGitChanges() {
+  if (!els.gitChangesList || !els.gitBranchBadge) return;
+  const { is_git_repo, branch, files } = state.gitStatus;
+
+  if (!is_git_repo) {
+    els.gitBranchBadge.classList.add("hidden");
+    els.gitChangesList.innerHTML = `<span class="muted small">Not a Git repository</span>`;
+    return;
+  }
+
+  els.gitBranchBadge.textContent = branch || "HEAD";
+  els.gitBranchBadge.classList.remove("hidden");
+
+  els.gitChangesList.innerHTML = "";
+  if (!files || !files.length) {
+    els.gitChangesList.innerHTML = `<span class="muted small">Working tree clean</span>`;
+    return;
+  }
+
+  for (const f of files) {
+    const row = document.createElement("div");
+    row.className = "git-file-row";
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "git-file-btn";
+    openBtn.title = `View diff for ${f.path}`;
+
+    const badge = document.createElement("span");
+    badge.className = `git-status-badge status-${f.status === "??" ? "U" : f.status}`;
+    badge.textContent = f.status;
+
+    const pathSpan = document.createElement("span");
+    pathSpan.className = "git-file-path";
+    pathSpan.textContent = f.path;
+
+    openBtn.append(badge, pathSpan);
+    if (f.additions || f.deletions) {
+      const stats = document.createElement("span");
+      stats.className = "git-stats";
+      stats.textContent = `+${f.additions}/-${f.deletions}`;
+      openBtn.appendChild(stats);
+    }
+    openBtn.addEventListener("click", () => openGitDiffModal(f.path));
+
+    const revertBtn = document.createElement("button");
+    revertBtn.type = "button";
+    revertBtn.className = "git-revert-btn";
+    revertBtn.title = `Revert ${f.path}`;
+    revertBtn.textContent = "↩";
+    revertBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      handleRevertFile(f.path);
+    });
+
+    row.append(openBtn, revertBtn);
+    els.gitChangesList.appendChild(row);
+  }
+}
+
+async function refreshGitChanges() {
+  const ws = els.workspaceInput.value.trim();
+  if (!ws) {
+    state.gitStatus = { is_git_repo: false, branch: null, files: [] };
+    renderGitChanges();
+    return;
+  }
+  try {
+    state.gitStatus = await fetchGitStatus(ws);
+    renderGitChanges();
+  } catch {
+    state.gitStatus = { is_git_repo: false, branch: null, files: [] };
+    renderGitChanges();
+  }
+}
+
+async function openGitDiffModal(relPath) {
+  const ws = els.workspaceInput.value.trim();
+  if (!ws) return;
+  try {
+    const data = await fetchGitDiff(ws, relPath);
+    state.activeDiffPath = data.path;
+    els.diffFilePath.textContent = data.path;
+    els.diffStatusPill.textContent = data.status;
+    els.diffStatusPill.className = `git-status-badge status-${data.status === "??" ? "U" : data.status}`;
+    els.diffContent.innerHTML = "";
+
+    if (data.is_binary) {
+      els.diffContent.innerHTML = `<div class="muted small diff-empty">Binary file — diff preview unavailable.</div>`;
+    } else if (!data.diff) {
+      els.diffContent.innerHTML = `<div class="muted small diff-empty">No textual diff available.</div>`;
+    } else {
+      const frag = document.createDocumentFragment();
+      for (const line of data.diff.split("\n")) {
+        const div = document.createElement("div");
+        div.className = "diff-line";
+        if (line.startsWith("+") && !line.startsWith("+++")) div.classList.add("diff-add");
+        else if (line.startsWith("-") && !line.startsWith("---")) div.classList.add("diff-del");
+        else if (line.startsWith("@@")) div.classList.add("diff-hunk");
+        else if (
+          line.startsWith("diff ") ||
+          line.startsWith("index ") ||
+          line.startsWith("---") ||
+          line.startsWith("+++")
+        ) {
+          div.classList.add("diff-meta");
+        }
+        div.textContent = line || " ";
+        frag.appendChild(div);
+      }
+      els.diffContent.appendChild(frag);
+    }
+
+    els.diffModal.classList.remove("hidden");
+  } catch (err) {
+    setStatus(err.message);
+  }
+}
+
+async function handleRevertFile(relPath) {
+  const ws = els.workspaceInput.value.trim();
+  if (!ws || !relPath) return;
+  if (!window.confirm(`Revert changes to "${relPath}"? This cannot be undone.`)) return;
+  try {
+    await revertGitFile(ws, relPath);
+    if (state.activeDiffPath === relPath) {
+      els.diffModal.classList.add("hidden");
+      state.activeDiffPath = null;
+    }
+    await refreshGitChanges();
+    setStatus(`Reverted ${relPath}`);
+  } catch (err) {
+    setStatus(err.message);
+  }
+}
+
 async function refreshCapabilities() {
   const ws = els.workspaceInput.value.trim();
   if (ws) {
     const check = await validateWorkspace(ws);
     els.workspaceStatus.textContent = check.valid ? "Valid directory" : (check.error || "Invalid path");
+    if (Array.isArray(check.recent)) {
+      state.recentWorkspaces = check.recent;
+      renderRecentWorkspaces();
+    }
   } else {
     els.workspaceStatus.textContent = "";
   }
@@ -1159,6 +1636,7 @@ async function refreshCapabilities() {
   } catch (err) {
     setStatus(err.message);
   }
+  await refreshGitChanges();
 }
 
 async function checkLmStudioOnStartup() {
@@ -1204,6 +1682,75 @@ async function init() {
     localStorage.setItem("agl_workspace", els.workspaceInput.value.trim());
     await refreshCapabilities();
   });
+  els.recentWorkspacesSelect?.addEventListener("change", async () => {
+    const chosen = els.recentWorkspacesSelect.value;
+    if (chosen) {
+      await setWorkspacePath(chosen);
+    }
+  });
+  els.browseWorkspaceBtn?.addEventListener("click", async () => {
+    const startPath = els.workspaceInput.value.trim();
+    els.fbModal.classList.remove("hidden");
+    await loadFolderBrowser(startPath);
+  });
+  els.fbUpBtn?.addEventListener("click", () => {
+    if (state.fbParentPath !== null && state.fbParentPath !== undefined) {
+      loadFolderBrowser(state.fbParentPath);
+    }
+  });
+  els.fbCancelBtn?.addEventListener("click", () => els.fbModal.classList.add("hidden"));
+  els.fbSelectBtn?.addEventListener("click", async () => {
+    if (!state.fbCurrentPath) return;
+    els.fbModal.classList.add("hidden");
+    await setWorkspacePath(state.fbCurrentPath);
+  });
+
+  els.refreshGitBtn?.addEventListener("click", refreshGitChanges);
+  els.diffCloseBtn?.addEventListener("click", () => {
+    els.diffModal.classList.add("hidden");
+    state.activeDiffPath = null;
+  });
+  els.diffRevertBtn?.addEventListener("click", () => {
+    if (state.activeDiffPath) {
+      handleRevertFile(state.activeDiffPath);
+    }
+  });
+
+  els.attachFileBtn?.addEventListener("click", () => els.fileUploadInput?.click());
+  els.fileUploadInput?.addEventListener("change", () => {
+    for (const file of els.fileUploadInput.files || []) {
+      addFileAttachment(file);
+    }
+    els.fileUploadInput.value = "";
+  });
+  els.promptInput.addEventListener("paste", (e) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          addFileAttachment(file);
+        }
+      }
+    }
+  });
+  els.composer.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    els.composer.classList.add("drag-over");
+  });
+  els.composer.addEventListener("dragleave", () => {
+    els.composer.classList.remove("drag-over");
+  });
+  els.composer.addEventListener("drop", (e) => {
+    e.preventDefault();
+    els.composer.classList.remove("drag-over");
+    for (const file of e.dataTransfer?.files || []) {
+      addFileAttachment(file);
+    }
+  });
+  els.promptInput.addEventListener("input", handleAtFileInput);
   els.refreshCapsBtn.addEventListener("click", refreshCapabilities);
 
   // Copy code + Edit / Regenerate / Branch action delegation
@@ -1421,6 +1968,31 @@ async function init() {
   els.composer.addEventListener("submit", handleSend);
   els.stopBtn.addEventListener("click", handleStop);
   els.promptInput.addEventListener("keydown", (e) => {
+    if (state.atMenuFiles.length && !els.atFileMenu.classList.contains("hidden")) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        state.atMenuIndex = (state.atMenuIndex + 1) % state.atMenuFiles.length;
+        renderAtMenu();
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        state.atMenuIndex =
+          (state.atMenuIndex - 1 + state.atMenuFiles.length) % state.atMenuFiles.length;
+        renderAtMenu();
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        selectAtMenuFile(state.atMenuFiles[state.atMenuIndex]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeAtMenu();
+        return;
+      }
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       els.composer.requestSubmit();
@@ -1457,6 +2029,7 @@ async function init() {
 
   await Promise.all([
     refreshModels(false),
+    refreshRecentWorkspaces(),
     refreshCapabilities(),
     checkLmStudioOnStartup(),
     refreshSessionList(),

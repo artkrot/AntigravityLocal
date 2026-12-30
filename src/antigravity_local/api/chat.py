@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from antigravity_local.config import load_settings
 from antigravity_local.services.agent_manager import (
+    ChatAttachment,
     OrchestrationConfig,
     PrivacyViolationError,
     _resolve_base_url,
@@ -19,6 +20,7 @@ from antigravity_local.services.agent_manager import (
     enforce_orchestration_privacy,
     enforce_privacy,
     get_missing_orchestration_roles,
+    prepare_attachments,
 )
 from antigravity_local.services.discovery import discover_models
 from antigravity_local.services.mcp_loader import build_sdk_mcp_servers
@@ -43,7 +45,7 @@ class ChatStreamRequest(BaseModel):
     """Request body for streaming a chat turn."""
 
     session_id: str = Field(default="default")
-    message: str = Field(min_length=1)
+    message: str = Field(default="")
     model: str | None = Field(default=None)
     provider: str | None = Field(default=None)
     base_url: str | None = Field(default=None)
@@ -53,6 +55,7 @@ class ChatStreamRequest(BaseModel):
     enabled_mcp_servers: list[str] = Field(default_factory=list)
     save_user_message: bool = Field(default=True)
     require_tool_approval: bool | None = Field(default=None)
+    attachments: list[ChatAttachment] = Field(default_factory=list)
 
 
 class ChatStopRequest(BaseModel):
@@ -176,6 +179,7 @@ def _prepare_turn_history(
     mode: str,
     model: str | None,
     provider: str | None,
+    attachments_meta: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, str]], str]:
     """Load prior history and persist the incoming user message unless regenerating."""
     existing = get_session(payload.session_id)
@@ -192,7 +196,14 @@ def _prepare_turn_history(
         if existing
         else []
     )
-    user_msg = ChatMessage(role="user", content=payload.message)
+    display_text = payload.message.strip() or (
+        f"[{len(attachments_meta or [])} attachment(s)]"
+    )
+    user_msg = ChatMessage(
+        role="user",
+        content=display_text,
+        attachments=attachments_meta or [],
+    )
     append_message(
         payload.session_id,
         user_msg,
@@ -209,6 +220,24 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
     """Stream an agent chat turn over Server-Sent Events."""
     try:
         validate_session_id(payload.session_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    if not payload.message.strip() and not payload.attachments:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="message or attachments must be provided.",
+        )
+
+    try:
+        augmented_message, sdk_images, attachments_meta = prepare_attachments(
+            payload.message,
+            payload.attachments,
+            payload.workspace,
+        )
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -239,6 +268,7 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
             mode="orchestration",
             model=orch_model_label,
             provider="orchestration",
+            attachments_meta=attachments_meta,
         )
         sdk_mcp_servers = build_sdk_mcp_servers(payload.enabled_mcp_servers)
 
@@ -249,7 +279,7 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
             tool_call_order: list[str] = []
             async for item in agent_manager.stream_orchestration(
                 session_id=payload.session_id,
-                message=payload.message,
+                message=augmented_message,
                 orchestration=payload.orchestration,
                 settings=settings,
                 workspace=payload.workspace,
@@ -257,6 +287,7 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
                 mcp_servers=sdk_mcp_servers or None,
                 history=prior_history,
                 require_tool_approval=payload.require_tool_approval,
+                images=sdk_images or None,
             ):
                 ev = item["event"]
                 data = item["data"]
@@ -328,6 +359,7 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
         mode="single",
         model=target_model,
         provider=target_provider,
+        attachments_meta=attachments_meta,
     )
     sdk_mcp_servers = build_sdk_mcp_servers(payload.enabled_mcp_servers)
 
@@ -338,7 +370,7 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
         tool_call_order: list[str] = []
         async for item in agent_manager.stream_chat(
             session_id=payload.session_id,
-            message=payload.message,
+            message=augmented_message,
             model=target_model,
             provider=target_provider,
             base_url=resolved_url,
@@ -349,6 +381,7 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
             history=prior_history,
             mcp_server_names=payload.enabled_mcp_servers or None,
             require_tool_approval=payload.require_tool_approval,
+            images=sdk_images or None,
         ):
             ev = item["event"]
             data = item["data"]

@@ -25,9 +25,24 @@
         <h2>Workspace</h2>
         <label class="field">
           <span>Workspace folder</span>
-          <input id="workspace-input" type="text" placeholder="D:\projects\my-app" autocomplete="off" />
+          <div class="workspace-row">
+            <input id="workspace-input" type="text" placeholder="D:\projects\my-app" autocomplete="off" />
+            <button id="browse-workspace-btn" class="btn small-btn" type="button" title="Browse folders">Browse…</button>
+          </div>
         </label>
+        <select id="recent-workspaces-select" aria-label="Recent workspaces"></select>
         <p id="workspace-status" class="muted small"></p>
+      </section>
+
+      <section aria-label="Workspace changes">
+        <div class="section-head">
+          <div class="git-head-title">
+            <h2>Changes</h2>
+            <span id="git-branch-badge" class="git-branch-badge hidden"></span>
+          </div>
+          <button id="refresh-git-btn" class="btn icon small-btn" type="button" title="Refresh git changes">↻</button>
+        </div>
+        <div id="git-changes-list" class="git-changes-list"></div>
       </section>
 
       <section aria-label="Skills and MCP servers">
@@ -99,12 +114,24 @@
       <div id="status-line" class="status-line muted" aria-live="polite"></div>
       <div id="chat-log" aria-live="polite"></div>
 
-      <form id="composer" autocomplete="off">
-        <label class="sr-only" for="prompt-input">Message</label>
-        <textarea id="prompt-input" rows="3" placeholder="Ask your local model anything… (Enter to send, Shift+Enter for newline)"></textarea>
-        <button id="send-btn" class="btn primary" type="submit">Send</button>
-        <button id="stop-btn" class="btn danger hidden" type="button">Stop</button>
-      </form>
+      <div class="composer-wrap">
+        <div id="at-file-menu" class="at-file-menu hidden" role="listbox" aria-label="Workspace files"></div>
+        <div id="attachment-bar" class="attachment-bar hidden" aria-label="Attachments"></div>
+        <form id="composer" autocomplete="off">
+          <input
+            id="file-upload-input"
+            type="file"
+            class="hidden"
+            multiple
+            accept="image/png,image/jpeg,image/webp,image/bmp,text/*,.py,.js,.ts,.tsx,.jsx,.json,.md,.html,.css,.yml,.yaml,.toml,.sh,.ps1,.sql"
+          />
+          <button id="attach-file-btn" class="btn icon" type="button" title="Attach image or file">📎</button>
+          <label class="sr-only" for="prompt-input">Message</label>
+          <textarea id="prompt-input" rows="3" placeholder="Ask your local model anything… (@file to attach workspace files, paste/drop images, Enter to send)"></textarea>
+          <button id="send-btn" class="btn primary" type="submit">Send</button>
+          <button id="stop-btn" class="btn danger hidden" type="button">Stop</button>
+        </form>
+      </div>
     </main>
   </div>
 
@@ -209,6 +236,41 @@
       <div class="modal-actions">
         <button id="help-close-btn" class="btn primary" type="button">Close</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Folder Browser -->
+  <div id="folder-browser-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fb-title">
+    <div class="modal fb-modal">
+      <h2 id="fb-title">Select Workspace Folder</h2>
+      <div class="fb-nav">
+        <button id="fb-up-btn" class="btn small-btn" type="button">↑ Up</button>
+        <input id="fb-current-path" type="text" readonly aria-label="Current directory path" />
+      </div>
+      <div id="fb-roots" class="fb-roots"></div>
+      <div id="fb-entries" class="fb-entries" role="listbox" aria-label="Subdirectories"></div>
+      <p id="fb-error" class="error-text" role="alert"></p>
+      <div class="modal-actions">
+        <button id="fb-cancel-btn" class="btn" type="button">Cancel</button>
+        <button id="fb-select-btn" class="btn primary" type="button">Select This Folder</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Git Diff Viewer -->
+  <div id="git-diff-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="diff-file-path">
+    <div class="modal diff-modal">
+      <div class="diff-modal-head">
+        <div class="diff-title-group">
+          <span id="diff-status-pill" class="git-status-badge">M</span>
+          <h2 id="diff-file-path">path/to/file</h2>
+        </div>
+        <div class="diff-modal-actions">
+          <button id="diff-revert-btn" class="btn danger small-btn" type="button">Revert File</button>
+          <button id="diff-close-btn" class="btn small-btn" type="button">Close</button>
+        </div>
+      </div>
+      <div id="diff-content" class="diff-view"></div>
     </div>
   </div>
 

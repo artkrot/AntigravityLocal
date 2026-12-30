@@ -4,11 +4,6 @@
 
 ---
 
-## 4. Workspace & Context Productivity
-- **Recent Workspaces & Folder Browser (`src/antigravity_local/api/workspace.py`, `src/antigravity_local/static/index.html`):** Track recently used workspaces in a dropdown and add a server-side directory picker endpoint.
-- **File & Image Attachments (`@file`):** Support drag-and-drop or clipboard image paste for multimodal models, plus `@filename` autocomplete to inject workspace files into prompts.
-- **Workspace Git Diff Viewer:** Display files modified by the agent in the active workspace with an inline diff view and one-click revert.
-
 ## 5. Deeper Local Model Control & Telemetry
 - **Model Load/Unload & Provider Controls (`src/antigravity_local/services/lmstudio_control.py`):** Add `lms load` / `lms unload` controls, Ollama auto-start and model pulling, custom OpenAI-compatible endpoints (llama.cpp, vLLM, LAN servers), and LiteRT support.
 - **Live Telemetry HUD:** Display tokens/sec, time-to-first-token (TTFT), context window usage bar, and estimated cloud vs. local (`$0`) cost per turn.

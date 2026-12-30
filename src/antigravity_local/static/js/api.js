@@ -174,14 +174,90 @@ export async function fetchWorkspaceCapabilities(workspace = "") {
   return res.json();
 }
 
-export async function validateWorkspace(path) {
+export async function validateWorkspace(path, record = true) {
   const res = await fetch("/api/workspace/validate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ path }),
+    body: JSON.stringify({ path, record }),
   });
   if (!res.ok) {
     return { valid: false, resolved_path: null, error: `Validation failed (${res.status})` };
+  }
+  return res.json();
+}
+
+export async function fetchRecentWorkspaces() {
+  const res = await fetch("/api/workspace/recent");
+  if (!res.ok) {
+    throw new Error(`Failed to load recent workspaces (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function removeRecentWorkspace(path) {
+  const res = await fetch(
+    `/api/workspace/recent?path=${encodeURIComponent(path)}`,
+    { method: "DELETE" }
+  );
+  if (!res.ok) {
+    throw new Error(`Failed to remove recent workspace (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function browseWorkspace(path = "") {
+  const qs = path ? `?path=${encodeURIComponent(path)}` : "";
+  const res = await fetch(`/api/workspace/browse${qs}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Failed to browse folder (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchWorkspaceFiles(workspace, query = "", limit = 25) {
+  const qs = new URLSearchParams({
+    workspace,
+    q: query,
+    limit: String(limit),
+  });
+  const res = await fetch(`/api/workspace/files?${qs.toString()}`);
+  if (!res.ok) {
+    return { files: [] };
+  }
+  return res.json();
+}
+
+export async function fetchGitStatus(workspace) {
+  const res = await fetch(
+    `/api/workspace/git/status?workspace=${encodeURIComponent(workspace)}`
+  );
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Failed to load git status (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchGitDiff(workspace, path) {
+  const qs = new URLSearchParams({ workspace, path });
+  const res = await fetch(`/api/workspace/git/diff?${qs.toString()}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Failed to load git diff (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function revertGitFile(workspace, path) {
+  const res = await fetch("/api/workspace/git/revert", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ workspace, path }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Failed to revert file (${res.status})`);
   }
   return res.json();
 }
