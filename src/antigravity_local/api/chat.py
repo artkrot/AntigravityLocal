@@ -101,10 +101,28 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
                 detail=str(exc),
             ) from exc
 
-        primary = payload.orchestration.roles[0]
-        target_model = payload.model or primary.model
-        target_provider = payload.provider or primary.provider
-        target_base_url = payload.base_url or primary.base_url
+        sdk_mcp_servers = build_sdk_mcp_servers(payload.enabled_mcp_servers)
+
+        async def orch_generator() -> AsyncIterator[str]:
+            async for item in agent_manager.stream_orchestration(
+                session_id=payload.session_id,
+                message=payload.message,
+                orchestration=payload.orchestration,
+                settings=settings,
+                workspace=payload.workspace,
+                skills_paths=payload.enabled_skills or None,
+                mcp_servers=sdk_mcp_servers or None,
+            ):
+                yield _format_sse(item["event"], item["data"])
+
+        return StreamingResponse(
+            orch_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+            },
+        )
     else:
         if not payload.model or not payload.provider:
             raise HTTPException(

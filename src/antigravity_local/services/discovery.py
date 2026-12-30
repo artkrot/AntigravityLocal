@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 from urllib.parse import urlparse, urlunparse
 
 import httpx
 from pydantic import BaseModel
 
-from antigravity_local.config import AppSettings, is_loopback_url
+from antigravity_local.config import AppSettings, is_loopback_url, resolve_gemini_api_key
 
 DISCOVERY_TIMEOUT_SECONDS = 1.5
 
@@ -155,4 +156,34 @@ async def discover_models(
     for provider_models, status in results:
         models.extend(provider_models)
         statuses.append(status)
+
+    if not settings.local_only_lock:
+        if resolve_gemini_api_key(settings):
+            for model_id, label in (
+                ("gemini-2.5-pro", "Gemini 2.5 Pro"),
+                ("gemini-2.5-flash", "Gemini 2.5 Flash"),
+            ):
+                models.append(
+                    ModelInfo(
+                        id=model_id,
+                        display_name=label,
+                        provider="gemini",
+                        base_url=None,
+                        is_local=False,
+                    )
+                )
+            statuses.append(ProviderStatus(provider="gemini", online=True))
+
+        if shutil.which("agy"):
+            models.append(
+                ModelInfo(
+                    id="agy-default",
+                    display_name="agy CLI (Google AI Pro)",
+                    provider="agy",
+                    base_url=None,
+                    is_local=False,
+                )
+            )
+            statuses.append(ProviderStatus(provider="agy", online=True))
+
     return models, statuses

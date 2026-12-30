@@ -37,6 +37,7 @@ def test_settings_get_and_put_persistence(
         "ollama_url": "http://127.0.0.1:11434/v1",
         "local_only_lock": False,
         "use_lightweight_preset": False,
+        "gemini_api_key": None,
         "host": "127.0.0.1",
         "port": 9000,
     }

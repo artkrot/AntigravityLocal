@@ -33,8 +33,18 @@ class AppSettings(BaseModel):
     ollama_url: str = Field(default="http://localhost:11434/v1")
     local_only_lock: bool = Field(default=True)
     use_lightweight_preset: bool = Field(default=True)
+    gemini_api_key: str | None = Field(default=None)
     host: str = Field(default="127.0.0.1")
     port: int = Field(default=8765)
+
+
+def resolve_gemini_api_key(settings: AppSettings) -> str | None:
+    """Return configured Gemini API key from settings or GEMINI_API_KEY env var."""
+    key = (settings.gemini_api_key or "").strip()
+    if key:
+        return key
+    env_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    return env_key or None
 
 
 def get_config_dir() -> Path:

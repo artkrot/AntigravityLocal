@@ -72,6 +72,7 @@ const els = {
   settingsModal: document.getElementById("settings-modal"),
   settingLmstudio: document.getElementById("setting-lmstudio-url"),
   settingOllama: document.getElementById("setting-ollama-url"),
+  settingGeminiKey: document.getElementById("setting-gemini-key"),
   settingHost: document.getElementById("setting-host"),
   settingPort: document.getElementById("setting-port"),
   settingLock: document.getElementById("setting-local-only-lock"),
@@ -398,6 +399,7 @@ function openSettingsModal() {
   els.settingsError.textContent = "";
   els.settingLmstudio.value = state.settings.lmstudio_url;
   els.settingOllama.value = state.settings.ollama_url;
+  els.settingGeminiKey.value = state.settings.gemini_api_key || "";
   els.settingHost.value = state.settings.host;
   els.settingPort.value = state.settings.port;
   els.settingLock.checked = state.settings.local_only_lock;
@@ -410,6 +412,7 @@ async function saveSettingsModal() {
   const updated = {
     lmstudio_url: els.settingLmstudio.value.trim(),
     ollama_url: els.settingOllama.value.trim(),
+    gemini_api_key: els.settingGeminiKey.value.trim() || null,
     host: els.settingHost.value.trim() || "127.0.0.1",
     port: Number(els.settingPort.value) || 8765,
     local_only_lock: els.settingLock.checked,

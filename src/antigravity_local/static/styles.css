@@ -239,7 +239,7 @@ html, body {
   gap: 6px;
 }
 
-select, input[type="text"], input[type="number"], textarea {
+select, input[type="text"], input[type="number"], input[type="password"], textarea {
   background: var(--bg-input);
   color: var(--text);
   border: 1px solid var(--border);

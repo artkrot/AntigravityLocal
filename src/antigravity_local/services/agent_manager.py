@@ -6,10 +6,10 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import Any, Literal
 
-from google.antigravity import Agent, LocalOpenAIAgentConfig
+from google.antigravity import Agent, LocalAgentConfig, LocalOpenAIAgentConfig
 from pydantic import BaseModel, Field
 
-from antigravity_local.config import AppSettings, is_loopback_url
+from antigravity_local.config import AppSettings, is_loopback_url, resolve_gemini_api_key
 
 LOCAL_PROVIDERS = frozenset({"lmstudio", "ollama", "litert"})
 DEFAULT_ORCHESTRATION_ROLES = ("planner", "executor")
@@ -147,22 +147,34 @@ class AgentManager:
         workspace: str | None = None,
         skills_paths: list[str] | None = None,
         mcp_servers: list[Any] | None = None,
-    ) -> LocalOpenAIAgentConfig:
+    ) -> LocalAgentConfig | LocalOpenAIAgentConfig:
         normalized = provider.strip().lower()
+        shared_kwargs: dict[str, Any] = {}
+        if workspace:
+            shared_kwargs["workspaces"] = [workspace]
+        if skills_paths:
+            shared_kwargs["skills_paths"] = skills_paths
+        if mcp_servers:
+            shared_kwargs["mcp_servers"] = mcp_servers
+
+        if normalized == "gemini":
+            api_key = resolve_gemini_api_key(settings)
+            if not api_key:
+                raise ValueError("GEMINI_API_KEY is not configured in settings or environment.")
+            return LocalAgentConfig(
+                model=model,
+                api_key=api_key,
+                **shared_kwargs,
+            )
+
         if normalized not in {"lmstudio", "ollama"}:
             raise ValueError(f"Unsupported provider: '{provider}'")
-        kwargs: dict[str, Any] = {
-            "model": model,
-            "base_url": base_url,
-        }
-        if workspace:
-            kwargs["workspaces"] = [workspace]
-        if skills_paths:
-            kwargs["skills_paths"] = skills_paths
-        if mcp_servers:
-            kwargs["mcp_servers"] = mcp_servers
 
-        config = LocalOpenAIAgentConfig(**kwargs)
+        config = LocalOpenAIAgentConfig(
+            model=model,
+            base_url=base_url,
+            **shared_kwargs,
+        )
         if settings.use_lightweight_preset:
             config = config.lightweight()
         return config
@@ -209,6 +221,76 @@ class AgentManager:
                 async for token in response:
                     if token:
                         yield {"event": "token", "data": {"text": str(token)}}
+
+            yield {"event": "done", "data": {"session_id": session_id}}
+        except asyncio.CancelledError:
+            yield {"event": "stopped", "data": {"session_id": session_id}}
+        except Exception as exc:
+            yield {"event": "error", "data": {"message": str(exc)}}
+        finally:
+            if self._active_tasks.get(session_id) is current_task:
+                self._active_tasks.pop(session_id, None)
+
+    async def stream_orchestration(
+        self,
+        session_id: str,
+        message: str,
+        orchestration: OrchestrationConfig,
+        settings: AppSettings,
+        workspace: str | None = None,
+        skills_paths: list[str] | None = None,
+        mcp_servers: list[Any] | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Execute each assigned orchestration role sequentially and stream output."""
+        enforce_orchestration_privacy(settings, orchestration)
+
+        current_task = asyncio.current_task()
+        if current_task is not None:
+            self._active_tasks[session_id] = current_task
+
+        previous_output = ""
+        try:
+            for idx, role_cfg in enumerate(orchestration.roles):
+                if not role_cfg.model or not role_cfg.provider:
+                    continue
+                resolved_url = _resolve_base_url(role_cfg.provider, role_cfg.base_url, settings)
+                header = f"\n\n### [{role_cfg.role.title()} — {role_cfg.provider}:{role_cfg.model}]\n"
+                yield {"event": "token", "data": {"text": header}}
+
+                role_prompt = message
+                if idx > 0 and previous_output:
+                    role_prompt = (
+                        f"User request:\n{message}\n\n"
+                        f"Previous role ({orchestration.roles[idx - 1].role}) output:\n{previous_output}\n\n"
+                        f"Continue as {role_cfg.role}."
+                    )
+
+                config = self._build_config(
+                    role_cfg.model,
+                    role_cfg.provider,
+                    resolved_url,
+                    settings,
+                    workspace=workspace,
+                    skills_paths=skills_paths,
+                    mcp_servers=mcp_servers,
+                )
+                role_chunks: list[str] = []
+                async with Agent(config=config) as agent:
+                    response = await agent.chat(role_prompt)
+
+                    thoughts = getattr(response, "thoughts", None)
+                    if thoughts is not None:
+                        async for thought in thoughts:
+                            if thought:
+                                yield {"event": "thought", "data": {"text": str(thought)}}
+
+                    async for token in response:
+                        if token:
+                            text = str(token)
+                            role_chunks.append(text)
+                            yield {"event": "token", "data": {"text": text}}
+
+                previous_output = "".join(role_chunks)
 
             yield {"event": "done", "data": {"session_id": session_id}}
         except asyncio.CancelledError:
