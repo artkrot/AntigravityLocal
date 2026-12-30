@@ -156,6 +156,7 @@ export function createAssistantMessage(container, meta = {}) {
     <div class="tool-calls-list hidden"></div>
     <div class="msg-body"><span class="muted">Waiting for response…</span></div>
     <div class="orch-gate-slot hidden"></div>
+    <div class="msg-telemetry hidden"></div>
   `;
   container.appendChild(card);
   container.scrollTop = container.scrollHeight;
@@ -165,6 +166,7 @@ export function createAssistantMessage(container, meta = {}) {
   const toolCallsList = card.querySelector(".tool-calls-list");
   const bodyEl = card.querySelector(".msg-body");
   const orchGateSlot = card.querySelector(".orch-gate-slot");
+  const telemetryEl = card.querySelector(".msg-telemetry");
 
   let thoughtText = "";
   let answerText = "";
@@ -374,6 +376,31 @@ export function createAssistantMessage(container, meta = {}) {
     finalize(fallbackNote) {
       if (!answerText && fallbackNote) {
         bodyEl.innerHTML = `<p class="muted">${escapeHtml(fallbackNote)}</p>`;
+      }
+    },
+    setTelemetry(data) {
+      if (!data || !telemetryEl) return;
+      const parts = [];
+      if (data.tokens_per_sec !== undefined && data.tokens_per_sec !== null) {
+        parts.push(`${data.tokens_per_sec} tok/s`);
+      }
+      if (data.ttft_ms !== undefined && data.ttft_ms !== null) {
+        parts.push(`TTFT ${data.ttft_ms} ms`);
+      }
+      if (data.total_tokens !== undefined && data.total_tokens !== null) {
+        parts.push(`${data.total_tokens} tok (${data.context_used_pct ?? 0}% ctx)`);
+      }
+      if (data.is_local) {
+        const saved = data.cloud_equivalent_cost_usd
+          ? ` (saved ~$${Number(data.cloud_equivalent_cost_usd).toFixed(4)})`
+          : "";
+        parts.push(`Local $0.00${saved}`);
+      } else if (data.estimated_cost_usd !== undefined) {
+        parts.push(`~$${Number(data.estimated_cost_usd).toFixed(4)}`);
+      }
+      if (parts.length) {
+        telemetryEl.textContent = parts.join(" · ");
+        telemetryEl.classList.remove("hidden");
       }
     },
     getAnswerText() {
@@ -586,6 +613,9 @@ export function renderSavedAssistantMessage(container, msg, index, models = []) 
     controller.appendToken(msg.content);
   } else {
     controller.finalize("(empty response)");
+  }
+  if (msg.telemetry) {
+    controller.setTelemetry(msg.telemetry);
   }
   return controller;
 }

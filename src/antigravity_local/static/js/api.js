@@ -28,6 +28,69 @@ export async function startLmStudio() {
   return res.json();
 }
 
+export async function fetchLmsModels() {
+  const res = await fetch("/api/models/lmstudio/models");
+  if (!res.ok) {
+    throw new Error(`Failed to list LM Studio models (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function loadLmsModel(modelId) {
+  const res = await fetch("/api/models/lmstudio/load", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model_id: modelId }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Failed to load model (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function unloadLmsModel(modelId = null) {
+  const res = await fetch("/api/models/lmstudio/unload", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model_id: modelId }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Failed to unload model (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchOllamaStatus() {
+  const res = await fetch("/api/models/ollama/status");
+  if (!res.ok) {
+    throw new Error(`Failed to check Ollama status (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function startOllama() {
+  const res = await fetch("/api/models/ollama/start", { method: "POST" });
+  if (!res.ok) {
+    throw new Error(`Failed to start Ollama (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function pullOllamaModel(model) {
+  const res = await fetch("/api/models/ollama/pull", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Failed to pull Ollama model (${res.status})`);
+  }
+  return res.json();
+}
+
 export async function fetchSettings() {
   const res = await fetch("/api/settings");
   if (!res.ok) {
@@ -414,6 +477,7 @@ export async function streamChat(payload, handlers, signal) {
       else if (eventName === "role_fallback") handlers.onRoleFallback?.(parsed);
       else if (eventName === "role_error_recovery_required") handlers.onRoleRecoveryRequired?.(parsed);
       else if (eventName === "role_error_recovery_resolved") handlers.onRoleRecoveryResolved?.(parsed);
+      else if (eventName === "telemetry") handlers.onTelemetry?.(parsed);
       else if (eventName === "session") handlers.onSession?.(parsed);
       else if (eventName === "done") handlers.onDone?.(parsed);
       else if (eventName === "stopped") handlers.onStopped?.(parsed);

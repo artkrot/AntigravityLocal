@@ -4,15 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse, urlunparse
 
 import httpx
 from pydantic import BaseModel
 
-from antigravity_local.config import AppSettings, is_loopback_url, resolve_gemini_api_key
+from antigravity_local.config import (
+    AppSettings,
+    CustomEndpoint,
+    is_loopback_url,
+    resolve_gemini_api_key,
+)
 
 DISCOVERY_TIMEOUT_SECONDS = 1.5
+GEMINI_DISCOVERY_TIMEOUT_SECONDS = 3.0
+GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
 
 class ModelInfo(BaseModel):
@@ -23,6 +31,8 @@ class ModelInfo(BaseModel):
     provider: str
     base_url: str | None = None
     is_local: bool = True
+    context_window: int | None = None
+    provider_label: str | None = None
 
 
 class ProviderStatus(BaseModel):
@@ -43,13 +53,25 @@ def _ollama_root_url(ollama_v1_url: str) -> str:
     return urlunparse((parsed.scheme, parsed.netloc, path.rstrip("/"), "", "", ""))
 
 
-def _parse_openai_models(payload: dict, provider: str, base_url: str) -> list[ModelInfo]:
+def _parse_openai_models(
+    payload: dict,
+    provider: str,
+    base_url: str,
+    *,
+    provider_label: str | None = None,
+) -> list[ModelInfo]:
     """Parse an OpenAI-compatible `/v1/models` JSON response."""
     models: list[ModelInfo] = []
     for item in payload.get("data", []):
         model_id = item.get("id")
         if not model_id:
             continue
+        ctx_raw = (
+            item.get("context_length")
+            or item.get("max_context_length")
+            or item.get("context_window")
+        )
+        ctx_val = int(ctx_raw) if isinstance(ctx_raw, int) and ctx_raw > 0 else None
         models.append(
             ModelInfo(
                 id=model_id,
@@ -57,6 +79,8 @@ def _parse_openai_models(payload: dict, provider: str, base_url: str) -> list[Mo
                 provider=provider,
                 base_url=base_url,
                 is_local=is_loopback_url(base_url),
+                context_window=ctx_val,
+                provider_label=provider_label,
             )
         )
     return models
@@ -187,6 +211,175 @@ async def _probe_agy() -> tuple[list[ModelInfo], ProviderStatus]:
         return [], ProviderStatus(provider="agy", online=False, error=str(exc))
 
 
+async def _probe_custom_endpoint(
+    client: httpx.AsyncClient,
+    endpoint: CustomEndpoint,
+    settings: AppSettings,
+) -> tuple[list[ModelInfo], ProviderStatus]:
+    """Probe a user-configured OpenAI-compatible endpoint (llama.cpp, vLLM, LAN)."""
+    provider_id = f"custom:{endpoint.id}"
+    base_url = endpoint.base_url.rstrip("/")
+    if settings.local_only_lock and not is_loopback_url(base_url):
+        return [], ProviderStatus(
+            provider=provider_id,
+            online=False,
+            base_url=base_url,
+            error="Blocked by Local-Only Lock (non-loopback URL)",
+        )
+    headers: dict[str, str] = {}
+    if endpoint.api_key and endpoint.api_key.strip():
+        headers["Authorization"] = f"Bearer {endpoint.api_key.strip()}"
+    try:
+        resp = await client.get(
+            f"{base_url}/models",
+            headers=headers,
+            timeout=DISCOVERY_TIMEOUT_SECONDS,
+        )
+        resp.raise_for_status()
+        models = _parse_openai_models(
+            resp.json(),
+            provider_id,
+            base_url,
+            provider_label=endpoint.name,
+        )
+        return models, ProviderStatus(
+            provider=provider_id,
+            online=True,
+            base_url=base_url,
+        )
+    except Exception as exc:
+        return [], ProviderStatus(
+            provider=provider_id,
+            online=False,
+            base_url=base_url,
+            error=str(exc),
+        )
+
+
+def _probe_litert(settings: AppSettings) -> tuple[list[ModelInfo], ProviderStatus | None]:
+    """Discover locally configured LiteRT model files."""
+    raw_paths = [p.strip() for p in settings.litert_model_paths if p and p.strip()]
+    if not raw_paths:
+        return [], None
+
+    models: list[ModelInfo] = []
+    missing: list[str] = []
+    for raw in raw_paths:
+        path = Path(raw).expanduser()
+        if path.is_file():
+            models.append(
+                ModelInfo(
+                    id=str(path),
+                    display_name=path.name,
+                    provider="litert",
+                    base_url=None,
+                    is_local=True,
+                    provider_label="Local: LiteRT",
+                )
+            )
+        else:
+            missing.append(raw)
+
+    error = (
+        f"Missing LiteRT model file(s): {', '.join(missing)}"
+        if missing and not models
+        else None
+    )
+    return models, ProviderStatus(
+        provider="litert",
+        online=bool(models),
+        base_url=None,
+        error=error,
+    )
+
+
+def _default_gemini_models() -> list[ModelInfo]:
+    return [
+        ModelInfo(
+            id="gemini-2.5-pro",
+            display_name="Gemini 2.5 Pro",
+            provider="gemini",
+            base_url=None,
+            is_local=False,
+            context_window=1_048_576,
+            provider_label="Cloud: Gemini API",
+        ),
+        ModelInfo(
+            id="gemini-2.5-flash",
+            display_name="Gemini 2.5 Flash",
+            provider="gemini",
+            base_url=None,
+            is_local=False,
+            context_window=1_048_576,
+            provider_label="Cloud: Gemini API",
+        ),
+    ]
+
+
+async def _probe_gemini(
+    client: httpx.AsyncClient,
+    settings: AppSettings,
+) -> tuple[list[ModelInfo], ProviderStatus]:
+    """Query Google's `/v1beta/models` endpoint when Local-Only Lock is off."""
+    api_key = resolve_gemini_api_key(settings)
+    if not api_key:
+        return [], ProviderStatus(
+            provider="gemini",
+            online=False,
+            error="GEMINI_API_KEY not configured",
+        )
+    try:
+        resp = await client.get(
+            GEMINI_MODELS_URL,
+            headers={"x-goog-api-key": api_key},
+            timeout=GEMINI_DISCOVERY_TIMEOUT_SECONDS,
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        models: list[ModelInfo] = []
+        for item in payload.get("models", []):
+            raw_name = str(item.get("name") or "")
+            methods = item.get("supportedGenerationMethods") or []
+            if "generateContent" not in methods:
+                continue
+            if "gemini" not in raw_name.lower():
+                continue
+            model_id = raw_name.removeprefix("models/").strip()
+            if not model_id:
+                continue
+            display_name = str(item.get("displayName") or model_id).strip()
+            ctx_limit = item.get("inputTokenLimit")
+            ctx_val = (
+                int(ctx_limit)
+                if isinstance(ctx_limit, int) and ctx_limit > 0
+                else None
+            )
+            models.append(
+                ModelInfo(
+                    id=model_id,
+                    display_name=display_name,
+                    provider="gemini",
+                    base_url=None,
+                    is_local=False,
+                    context_window=ctx_val,
+                    provider_label="Cloud: Gemini API",
+                )
+            )
+        if models:
+            return models, ProviderStatus(provider="gemini", online=True)
+        return _default_gemini_models(), ProviderStatus(
+            provider="gemini",
+            online=True,
+            error="No generateContent Gemini models returned; using defaults",
+        )
+    except Exception as exc:
+        return _default_gemini_models(), ProviderStatus(
+            provider="gemini",
+            online=True,
+            error=f"Fallback defaults ({exc})",
+        )
+
+
 async def discover_models(
     settings: AppSettings,
     client: httpx.AsyncClient | None = None,
@@ -202,8 +395,13 @@ async def discover_models(
             _probe_lmstudio(client, settings),
             _probe_ollama(client, settings),
         ]
+        for ep in settings.custom_endpoints:
+            if ep.enabled:
+                tasks.append(_probe_custom_endpoint(client, ep, settings))
         if not settings.local_only_lock:
             tasks.append(_probe_agy())
+            if resolve_gemini_api_key(settings):
+                tasks.append(_probe_gemini(client, settings))
         results = await asyncio.gather(*tasks)
     finally:
         if owns_client:
@@ -215,20 +413,9 @@ async def discover_models(
         models.extend(provider_models)
         statuses.append(status)
 
-    if not settings.local_only_lock and resolve_gemini_api_key(settings):
-        for model_id, label in (
-            ("gemini-2.5-pro", "Gemini 2.5 Pro"),
-            ("gemini-2.5-flash", "Gemini 2.5 Flash"),
-        ):
-            models.append(
-                ModelInfo(
-                    id=model_id,
-                    display_name=label,
-                    provider="gemini",
-                    base_url=None,
-                    is_local=False,
-                )
-            )
-        statuses.append(ProviderStatus(provider="gemini", online=True))
+    litert_models, litert_status = _probe_litert(settings)
+    if litert_status is not None:
+        models.extend(litert_models)
+        statuses.append(litert_status)
 
     return models, statuses

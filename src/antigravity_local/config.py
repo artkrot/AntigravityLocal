@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
@@ -26,6 +28,16 @@ def is_loopback_url(url: str) -> bool:
     return host in LOOPBACK_HOSTS
 
 
+class CustomEndpoint(BaseModel):
+    """User-configured OpenAI-compatible model server endpoint (llama.cpp, vLLM, LAN)."""
+
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex[:8])
+    name: str = Field(min_length=1, max_length=80)
+    base_url: str = Field(min_length=1)
+    api_key: str | None = Field(default=None)
+    enabled: bool = Field(default=True)
+
+
 class AppSettings(BaseModel):
     """Persisted application settings for Antigravity Local."""
 
@@ -35,6 +47,9 @@ class AppSettings(BaseModel):
     use_lightweight_preset: bool = Field(default=True)
     require_tool_approval: bool = Field(default=False)
     gemini_api_key: str | None = Field(default=None)
+    custom_endpoints: list[CustomEndpoint] = Field(default_factory=list)
+    litert_model_paths: list[str] = Field(default_factory=list)
+    litert_backend: Literal["cpu", "gpu", "npu"] = Field(default="gpu")
     host: str = Field(default="127.0.0.1")
     port: int = Field(default=8765)
 

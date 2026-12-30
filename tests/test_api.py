@@ -39,6 +39,9 @@ def test_settings_get_and_put_persistence(
         "use_lightweight_preset": False,
         "require_tool_approval": True,
         "gemini_api_key": None,
+        "custom_endpoints": [],
+        "litert_model_paths": [],
+        "litert_backend": "gpu",
         "host": "127.0.0.1",
         "port": 9000,
     }
