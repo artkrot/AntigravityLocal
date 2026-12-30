@@ -144,14 +144,25 @@ class AgentManager:
         provider: str,
         base_url: str | None,
         settings: AppSettings,
+        workspace: str | None = None,
+        skills_paths: list[str] | None = None,
+        mcp_servers: list[Any] | None = None,
     ) -> LocalOpenAIAgentConfig:
         normalized = provider.strip().lower()
         if normalized not in {"lmstudio", "ollama"}:
-            raise ValueError(f"Unsupported provider in Milestone 1: '{provider}'")
-        config = LocalOpenAIAgentConfig(
-            model=model,
-            base_url=base_url,
-        )
+            raise ValueError(f"Unsupported provider: '{provider}'")
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "base_url": base_url,
+        }
+        if workspace:
+            kwargs["workspaces"] = [workspace]
+        if skills_paths:
+            kwargs["skills_paths"] = skills_paths
+        if mcp_servers:
+            kwargs["mcp_servers"] = mcp_servers
+
+        config = LocalOpenAIAgentConfig(**kwargs)
         if settings.use_lightweight_preset:
             config = config.lightweight()
         return config
@@ -164,6 +175,9 @@ class AgentManager:
         provider: str,
         base_url: str | None,
         settings: AppSettings,
+        workspace: str | None = None,
+        skills_paths: list[str] | None = None,
+        mcp_servers: list[Any] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Run an Agent turn and yield structured SSE event dicts."""
         resolved_url = _resolve_base_url(provider, base_url, settings)
@@ -174,7 +188,15 @@ class AgentManager:
             self._active_tasks[session_id] = current_task
 
         try:
-            config = self._build_config(model, provider, resolved_url, settings)
+            config = self._build_config(
+                model,
+                provider,
+                resolved_url,
+                settings,
+                workspace=workspace,
+                skills_paths=skills_paths,
+                mcp_servers=mcp_servers,
+            )
             async with Agent(config=config) as agent:
                 response = await agent.chat(message)
 

@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from antigravity_local import __version__
-from antigravity_local.api import chat, models, settings
+from antigravity_local.api import chat, models, settings, workspace
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -24,6 +24,7 @@ def create_app() -> FastAPI:
     app.include_router(models.router)
     app.include_router(settings.router)
     app.include_router(chat.router)
+    app.include_router(workspace.router)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

@@ -26,14 +26,22 @@
           <span>Workspace folder</span>
           <input id="workspace-input" type="text" placeholder="D:\projects\my-app" autocomplete="off" />
         </label>
-        <p class="muted small">
-          Stored locally and sent with each turn. File/skill/MCP tooling lands in Milestone 3.
-        </p>
+        <p id="workspace-status" class="muted small"></p>
       </section>
 
       <section aria-label="Skills and MCP servers">
-        <h2>Skills &amp; MCP</h2>
-        <p class="muted small">Discovery and per-session toggles arrive in Milestone 3.</p>
+        <div class="section-head">
+          <h2>Skills &amp; MCP</h2>
+          <button id="refresh-caps-btn" class="btn icon small-btn" type="button" title="Refresh skills and MCP servers">↻</button>
+        </div>
+        <div class="cap-group">
+          <h3>Skills (<code>SKILL.md</code>)</h3>
+          <div id="skills-list" class="cap-list"></div>
+        </div>
+        <div class="cap-group">
+          <h3>MCP Servers</h3>
+          <div id="mcp-list" class="cap-list"></div>
+        </div>
       </section>
 
       <button id="open-settings-btn" class="btn" type="button">Settings</button>

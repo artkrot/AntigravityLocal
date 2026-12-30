@@ -137,6 +137,61 @@ html, body {
   margin-top: auto;
 }
 
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.section-head h2 {
+  margin: 0 !important;
+}
+
+.small-btn {
+  padding: 2px 7px !important;
+  font-size: 12px !important;
+}
+
+.cap-group {
+  margin-bottom: 10px;
+}
+
+.cap-group h3 {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.cap-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.cap-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.cap-item:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.cap-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 #main {
   display: flex;
   flex-direction: column;

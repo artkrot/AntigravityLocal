@@ -63,6 +63,27 @@ export async function stopChat(sessionId) {
   return res.json();
 }
 
+export async function fetchWorkspaceCapabilities(workspace = "") {
+  const qs = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+  const res = await fetch(`/api/workspace/capabilities${qs}`);
+  if (!res.ok) {
+    throw new Error(`Failed to load capabilities (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function validateWorkspace(path) {
+  const res = await fetch("/api/workspace/validate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  if (!res.ok) {
+    return { valid: false, resolved_path: null, error: `Validation failed (${res.status})` };
+  }
+  return res.json();
+}
+
 /**
  * Stream a chat turn. Handles both JSON `model_selection_required` responses
  * and `text/event-stream` SSE events (`thought`, `token`, `done`, `stopped`, `error`).

@@ -20,6 +20,7 @@ from antigravity_local.services.agent_manager import (
     get_missing_orchestration_roles,
 )
 from antigravity_local.services.discovery import discover_models
+from antigravity_local.services.mcp_loader import build_sdk_mcp_servers
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
@@ -33,6 +34,9 @@ class ChatStreamRequest(BaseModel):
     provider: str | None = Field(default=None)
     base_url: str | None = Field(default=None)
     orchestration: OrchestrationConfig | None = Field(default=None)
+    workspace: str | None = Field(default=None)
+    enabled_skills: list[str] = Field(default_factory=list)
+    enabled_mcp_servers: list[str] = Field(default_factory=list)
 
 
 class ChatStopRequest(BaseModel):
@@ -121,6 +125,8 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
             detail=str(exc),
         ) from exc
 
+    sdk_mcp_servers = build_sdk_mcp_servers(payload.enabled_mcp_servers)
+
     async def event_generator() -> AsyncIterator[str]:
         async for item in agent_manager.stream_chat(
             session_id=payload.session_id,
@@ -129,6 +135,9 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
             provider=target_provider,
             base_url=resolved_url,
             settings=settings,
+            workspace=payload.workspace,
+            skills_paths=payload.enabled_skills or None,
+            mcp_servers=sdk_mcp_servers or None,
         ):
             yield _format_sse(item["event"], item["data"])
 

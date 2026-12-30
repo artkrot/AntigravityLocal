@@ -1,10 +1,12 @@
 import {
   fetchModels,
   fetchSettings,
+  fetchWorkspaceCapabilities,
   stopChat,
   streamChat,
   updateSettings,
   validateOrchestration,
+  validateWorkspace,
 } from "./api.js";
 import {
   appendUserMessage,
@@ -24,6 +26,10 @@ const state = {
   privacyMode: "local", // "local" | "hybrid" | "cloud"
   sessionId: crypto.randomUUID ? crypto.randomUUID() : `sess-${Date.now()}`,
   sessions: [],
+  skills: [],
+  mcpServers: [],
+  enabledSkills: new Set(),
+  enabledMcpServers: new Set(),
   isStreaming: false,
   abortController: null,
 };
@@ -33,6 +39,10 @@ const els = {
   sessionList: document.getElementById("session-list"),
   sessionEmpty: document.getElementById("session-empty"),
   workspaceInput: document.getElementById("workspace-input"),
+  workspaceStatus: document.getElementById("workspace-status"),
+  refreshCapsBtn: document.getElementById("refresh-caps-btn"),
+  skillsList: document.getElementById("skills-list"),
+  mcpList: document.getElementById("mcp-list"),
   openSettingsBtn: document.getElementById("open-settings-btn"),
 
   modeSingleBtn: document.getElementById("mode-single-btn"),
@@ -294,11 +304,18 @@ async function handleSend(e) {
   const text = els.promptInput.value.trim();
   if (!text) return;
 
+  const workspacePath = els.workspaceInput.value.trim() || null;
+  const enabledSkills = Array.from(state.enabledSkills);
+  const enabledMcpServers = Array.from(state.enabledMcpServers);
+
   let payload;
   if (state.mode === "orchestration") {
     payload = {
       session_id: state.sessionId,
       message: text,
+      workspace: workspacePath,
+      enabled_skills: enabledSkills,
+      enabled_mcp_servers: enabledMcpServers,
       orchestration: {
         enabled: true,
         roles: state.orchestrationRoles,
@@ -316,6 +333,9 @@ async function handleSend(e) {
       model: selected.id,
       provider: selected.provider,
       base_url: selected.base_url,
+      workspace: workspacePath,
+      enabled_skills: enabledSkills,
+      enabled_mcp_servers: enabledMcpServers,
     };
   }
 
@@ -405,14 +425,80 @@ async function saveSettingsModal() {
   }
 }
 
+function renderCapabilities() {
+  els.skillsList.innerHTML = "";
+  if (!state.skills.length) {
+    els.skillsList.innerHTML = `<span class="muted small">No skills found</span>`;
+  } else {
+    for (const s of state.skills) {
+      const label = document.createElement("label");
+      label.className = "cap-item";
+      label.title = s.description || s.path;
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = state.enabledSkills.has(s.path);
+      cb.addEventListener("change", () => {
+        if (cb.checked) state.enabledSkills.add(s.path);
+        else state.enabledSkills.delete(s.path);
+      });
+      const span = document.createElement("span");
+      span.textContent = s.name;
+      label.append(cb, span);
+      els.skillsList.appendChild(label);
+    }
+  }
+
+  els.mcpList.innerHTML = "";
+  if (!state.mcpServers.length) {
+    els.mcpList.innerHTML = `<span class="muted small">No MCP servers configured</span>`;
+  } else {
+    for (const m of state.mcpServers) {
+      const label = document.createElement("label");
+      label.className = "cap-item";
+      label.title = `${m.transport}: ${m.detail}`;
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = state.enabledMcpServers.has(m.name);
+      cb.addEventListener("change", () => {
+        if (cb.checked) state.enabledMcpServers.add(m.name);
+        else state.enabledMcpServers.delete(m.name);
+      });
+      const span = document.createElement("span");
+      span.textContent = `${m.name} (${m.transport})`;
+      label.append(cb, span);
+      els.mcpList.appendChild(label);
+    }
+  }
+}
+
+async function refreshCapabilities() {
+  const ws = els.workspaceInput.value.trim();
+  if (ws) {
+    const check = await validateWorkspace(ws);
+    els.workspaceStatus.textContent = check.valid ? "Valid directory" : (check.error || "Invalid path");
+  } else {
+    els.workspaceStatus.textContent = "";
+  }
+  try {
+    const caps = await fetchWorkspaceCapabilities(ws);
+    state.skills = caps.skills || [];
+    state.mcpServers = caps.mcp_servers || [];
+    renderCapabilities();
+  } catch (err) {
+    setStatus(err.message);
+  }
+}
+
 async function init() {
   renderEmptyState(els.chatLog);
 
   const savedWorkspace = localStorage.getItem("agl_workspace");
   if (savedWorkspace) els.workspaceInput.value = savedWorkspace;
-  els.workspaceInput.addEventListener("change", () => {
+  els.workspaceInput.addEventListener("change", async () => {
     localStorage.setItem("agl_workspace", els.workspaceInput.value.trim());
+    await refreshCapabilities();
   });
+  els.refreshCapsBtn.addEventListener("click", refreshCapabilities);
 
   // Copy code button delegation
   els.chatLog.addEventListener("click", (e) => {
@@ -471,7 +557,7 @@ async function init() {
     setStatus(err.message);
   }
 
-  await refreshModels(false);
+  await Promise.all([refreshModels(false), refreshCapabilities()]);
 }
 
 init();
