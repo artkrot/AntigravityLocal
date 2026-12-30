@@ -1,7 +1,9 @@
 import {
+  fetchLmStudioStatus,
   fetchModels,
   fetchSettings,
   fetchWorkspaceCapabilities,
+  startLmStudio,
   stopChat,
   streamChat,
   updateSettings,
@@ -43,7 +45,17 @@ const els = {
   refreshCapsBtn: document.getElementById("refresh-caps-btn"),
   skillsList: document.getElementById("skills-list"),
   mcpList: document.getElementById("mcp-list"),
+  openHelpBtn: document.getElementById("open-help-btn"),
   openSettingsBtn: document.getElementById("open-settings-btn"),
+
+  lmstudioBanner: document.getElementById("lmstudio-banner"),
+  lmstudioBannerText: document.getElementById("lmstudio-banner-text"),
+  startLmstudioBtn: document.getElementById("start-lmstudio-btn"),
+  bannerHelpBtn: document.getElementById("banner-help-btn"),
+  dismissLmstudioBtn: document.getElementById("dismiss-lmstudio-btn"),
+
+  helpModal: document.getElementById("help-modal"),
+  helpCloseBtn: document.getElementById("help-close-btn"),
 
   modeSingleBtn: document.getElementById("mode-single-btn"),
   modeOrchBtn: document.getElementById("mode-orchestration-btn"),
@@ -131,7 +143,7 @@ function renderModelSelect() {
     lmstudio: "Local: LM Studio",
     ollama: "Local: Ollama",
     gemini: "Cloud: Gemini API",
-    agy: "agy CLI",
+    agy: "Google (agy CLI)",
   };
 
   for (const [provider, items] of groups.entries()) {
@@ -492,6 +504,40 @@ async function refreshCapabilities() {
   }
 }
 
+async function checkLmStudioOnStartup() {
+  try {
+    const status = await fetchLmStudioStatus();
+    if (status.online) {
+      els.lmstudioBanner.classList.add("hidden");
+      return;
+    }
+    els.lmstudioBannerText.textContent = status.can_autostart
+      ? `LM Studio is not running at ${status.url}. Start the local server now?`
+      : `LM Studio is not running at ${status.url}. Start it manually or open Auth & Setup Help.`;
+    els.startLmstudioBtn.classList.toggle("hidden", !status.can_autostart);
+    els.lmstudioBanner.classList.remove("hidden");
+  } catch {
+    // Non-fatal startup check
+  }
+}
+
+async function handleStartLmStudio() {
+  els.startLmstudioBtn.disabled = true;
+  els.lmstudioBannerText.textContent = "Starting LM Studio server…";
+  try {
+    const result = await startLmStudio();
+    els.lmstudioBannerText.textContent = result.message;
+    if (result.online) {
+      els.lmstudioBanner.classList.add("hidden");
+      await refreshModels(true);
+    }
+  } catch (err) {
+    els.lmstudioBannerText.textContent = err.message;
+  } finally {
+    els.startLmstudioBtn.disabled = false;
+  }
+}
+
 async function init() {
   renderEmptyState(els.chatLog);
 
@@ -547,6 +593,12 @@ async function init() {
   });
   els.orchConfirmBtn.addEventListener("click", confirmOrchestrationModal);
 
+  els.openHelpBtn.addEventListener("click", () => els.helpModal.classList.remove("hidden"));
+  els.bannerHelpBtn.addEventListener("click", () => els.helpModal.classList.remove("hidden"));
+  els.helpCloseBtn.addEventListener("click", () => els.helpModal.classList.add("hidden"));
+  els.startLmstudioBtn.addEventListener("click", handleStartLmStudio);
+  els.dismissLmstudioBtn.addEventListener("click", () => els.lmstudioBanner.classList.add("hidden"));
+
   els.openSettingsBtn.addEventListener("click", openSettingsModal);
   els.settingsCancelBtn.addEventListener("click", () => {
     els.settingsModal.classList.add("hidden");
@@ -560,7 +612,7 @@ async function init() {
     setStatus(err.message);
   }
 
-  await Promise.all([refreshModels(false), refreshCapabilities()]);
+  await Promise.all([refreshModels(false), refreshCapabilities(), checkLmStudioOnStartup()]);
 }
 
 init();

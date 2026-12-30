@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 from collections.abc import AsyncIterator
 from typing import Any, Literal
 
@@ -179,6 +180,49 @@ class AgentManager:
             config = config.lightweight()
         return config
 
+    async def _stream_agy(
+        self,
+        message: str,
+        model: str,
+        workspace: str | None = None,
+    ) -> AsyncIterator[str]:
+        """Run a prompt via the authenticated `agy` CLI and yield output chunks."""
+        agy_exe = shutil.which("agy")
+        if not agy_exe:
+            raise RuntimeError("agy CLI not found on PATH.")
+
+        cmd = [agy_exe, "-p", message, "--model", model]
+        if workspace:
+            cmd.extend(["--add-dir", workspace])
+
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            assert proc.stdout is not None
+            while True:
+                chunk = await proc.stdout.read(256)
+                if not chunk:
+                    break
+                yield chunk.decode("utf-8", errors="replace")
+
+            await proc.wait()
+            if proc.returncode != 0:
+                stderr_text = ""
+                if proc.stderr is not None:
+                    stderr_text = (await proc.stderr.read()).decode("utf-8", errors="replace").strip()
+                raise RuntimeError(stderr_text or f"agy exited with code {proc.returncode}")
+        except asyncio.CancelledError:
+            if proc.returncode is None:
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=2.0)
+                except Exception:
+                    proc.kill()
+            raise
+
     async def stream_chat(
         self,
         session_id: str,
@@ -200,27 +244,32 @@ class AgentManager:
             self._active_tasks[session_id] = current_task
 
         try:
-            config = self._build_config(
-                model,
-                provider,
-                resolved_url,
-                settings,
-                workspace=workspace,
-                skills_paths=skills_paths,
-                mcp_servers=mcp_servers,
-            )
-            async with Agent(config=config) as agent:
-                response = await agent.chat(message)
+            if provider.strip().lower() == "agy":
+                async for chunk in self._stream_agy(message, model, workspace=workspace):
+                    if chunk:
+                        yield {"event": "token", "data": {"text": chunk}}
+            else:
+                config = self._build_config(
+                    model,
+                    provider,
+                    resolved_url,
+                    settings,
+                    workspace=workspace,
+                    skills_paths=skills_paths,
+                    mcp_servers=mcp_servers,
+                )
+                async with Agent(config=config) as agent:
+                    response = await agent.chat(message)
 
-                thoughts = getattr(response, "thoughts", None)
-                if thoughts is not None:
-                    async for thought in thoughts:
-                        if thought:
-                            yield {"event": "thought", "data": {"text": str(thought)}}
+                    thoughts = getattr(response, "thoughts", None)
+                    if thoughts is not None:
+                        async for thought in thoughts:
+                            if thought:
+                                yield {"event": "thought", "data": {"text": str(thought)}}
 
-                async for token in response:
-                    if token:
-                        yield {"event": "token", "data": {"text": str(token)}}
+                    async for token in response:
+                        if token:
+                            yield {"event": "token", "data": {"text": str(token)}}
 
             yield {"event": "done", "data": {"session_id": session_id}}
         except asyncio.CancelledError:
@@ -265,30 +314,40 @@ class AgentManager:
                         f"Continue as {role_cfg.role}."
                     )
 
-                config = self._build_config(
-                    role_cfg.model,
-                    role_cfg.provider,
-                    resolved_url,
-                    settings,
-                    workspace=workspace,
-                    skills_paths=skills_paths,
-                    mcp_servers=mcp_servers,
-                )
                 role_chunks: list[str] = []
-                async with Agent(config=config) as agent:
-                    response = await agent.chat(role_prompt)
+                if role_cfg.provider.strip().lower() == "agy":
+                    async for chunk in self._stream_agy(
+                        role_prompt,
+                        role_cfg.model,
+                        workspace=workspace,
+                    ):
+                        if chunk:
+                            role_chunks.append(chunk)
+                            yield {"event": "token", "data": {"text": chunk}}
+                else:
+                    config = self._build_config(
+                        role_cfg.model,
+                        role_cfg.provider,
+                        resolved_url,
+                        settings,
+                        workspace=workspace,
+                        skills_paths=skills_paths,
+                        mcp_servers=mcp_servers,
+                    )
+                    async with Agent(config=config) as agent:
+                        response = await agent.chat(role_prompt)
 
-                    thoughts = getattr(response, "thoughts", None)
-                    if thoughts is not None:
-                        async for thought in thoughts:
-                            if thought:
-                                yield {"event": "thought", "data": {"text": str(thought)}}
+                        thoughts = getattr(response, "thoughts", None)
+                        if thoughts is not None:
+                            async for thought in thoughts:
+                                if thought:
+                                    yield {"event": "thought", "data": {"text": str(thought)}}
 
-                    async for token in response:
-                        if token:
-                            text = str(token)
-                            role_chunks.append(text)
-                            yield {"event": "token", "data": {"text": text}}
+                        async for token in response:
+                            if token:
+                                text = str(token)
+                                role_chunks.append(text)
+                                yield {"event": "token", "data": {"text": text}}
 
                 previous_output = "".join(role_chunks)
 

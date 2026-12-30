@@ -133,8 +133,52 @@ html, body {
   border-color: rgba(59, 130, 246, 0.45);
 }
 
-#open-settings-btn {
+.sidebar-footer {
   margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.startup-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 18px;
+  background: var(--amber-bg);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.35);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.help-modal {
+  max-width: 580px;
+  max-height: 85vh;
+  overflow-y: auto;
+}
+
+.help-section h3 {
+  margin: 4px 0;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.help-section p {
+  margin: 4px 0 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.help-section a {
+  color: var(--accent);
 }
 
 .section-head {

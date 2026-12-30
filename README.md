@@ -18,12 +18,18 @@ See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for the full architecture and design 
 - Python 3.11+ and [`uv`](https://docs.astral.sh/uv/) (or `pip`)
 - At least one local model server running, such as **LM Studio** or **Ollama**
 
-### Run on Windows (One-Click)
+### Run on Windows (One-Click / Portable)
 Double-click [`antigravity_local_start.bat`](./antigravity_local_start.bat) or run it from PowerShell:
 ```powershell
 .\antigravity_local_start.bat
 ```
-This starts the FastAPI server and opens `http://127.0.0.1:8765` in your default browser.
+On first launch, `antigravity_local_start.bat` automatically bootstraps `uv`, standalone Python, and all dependencies into local `.portable/` and `.venv/` folders (pass `--reinstall` to refresh), starts the FastAPI server, and opens `http://127.0.0.1:8765` in your default browser.
+
+### Build a Portable Distribution Zip
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_portable_package.ps1
+```
+This outputs `dist\AntigravityLocal-portable.zip`, which can be unzipped anywhere on Windows and launched with `antigravity_local_start.bat`.
 
 ### Run via CLI
 ```bash

@@ -44,7 +44,10 @@
         </div>
       </section>
 
-      <button id="open-settings-btn" class="btn" type="button">Settings</button>
+      <div class="sidebar-footer">
+        <button id="open-help-btn" class="btn" type="button">Auth &amp; Setup Help</button>
+        <button id="open-settings-btn" class="btn" type="button">Settings</button>
+      </div>
     </aside>
 
     <main id="main">
@@ -72,6 +75,15 @@
           <span>Local-Only Lock</span>
         </label>
       </header>
+
+      <div id="lmstudio-banner" class="startup-banner hidden" role="status">
+        <span id="lmstudio-banner-text">LM Studio server is not running.</span>
+        <div class="banner-actions">
+          <button id="start-lmstudio-btn" class="btn primary small-btn" type="button">Start LM Studio Server</button>
+          <button id="banner-help-btn" class="btn small-btn" type="button">Auth &amp; Setup Help</button>
+          <button id="dismiss-lmstudio-btn" class="btn small-btn" type="button">Dismiss</button>
+        </div>
+      </div>
 
       <div id="status-line" class="status-line muted" aria-live="polite"></div>
       <div id="chat-log" aria-live="polite"></div>
@@ -122,6 +134,49 @@
       <div class="modal-actions">
         <button id="settings-cancel-btn" class="btn" type="button">Cancel</button>
         <button id="settings-save-btn" class="btn primary" type="button">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Auth & Setup Help -->
+  <div id="help-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="help-title">
+    <div class="modal help-modal">
+      <h2 id="help-title">Authentication &amp; Setup Help</h2>
+      <div class="help-section">
+        <h3>1. Local Models (No Authentication Required)</h3>
+        <p>
+          <strong>LM Studio:</strong> Run <code>lms server start</code> or open LM Studio &rarr;
+          <em>Developer</em> tab &rarr; <em>Start Server</em> (default <code>http://localhost:1234/v1</code>).
+        </p>
+        <p>
+          <strong>Ollama:</strong> Run <code>ollama serve</code> (default <code>http://localhost:11434/v1</code>).
+        </p>
+      </div>
+      <div class="help-section">
+        <h3>2. Google Gemini API (<code>GEMINI_API_KEY</code>)</h3>
+        <p>
+          1. Create an API key at
+          <a href="https://aistudio.google.com/app/api-keys" target="_blank" rel="noopener noreferrer">Google AI Studio</a>.<br />
+          2. Open <strong>Settings</strong> and paste it into <strong>Gemini API Key</strong> (stored locally only).<br />
+          3. Turn <strong>Local-Only Lock</strong> OFF in the top bar to enable Cloud or Hybrid Orchestration.
+        </p>
+      </div>
+      <div class="help-section">
+        <h3>3. Google AI Pro via <code>agy</code> CLI (Optional)</h3>
+        <p>
+          If you have the official <code>agy</code> CLI installed, authenticate once in your terminal with
+          <code>agy auth login</code>. When unlocked, it appears in the model dropdown.
+        </p>
+      </div>
+      <div class="help-section">
+        <h3>4. Hybrid Orchestration Mode</h3>
+        <p>
+          Click <strong>Orchestration Mode</strong> in the top bar to assign different models to
+          <strong>Planner</strong> and <strong>Executor</strong> (e.g., Gemini 2.5 Pro + a local LM Studio model).
+        </p>
+      </div>
+      <div class="modal-actions">
+        <button id="help-close-btn" class="btn primary" type="button">Close</button>
       </div>
     </div>
   </div>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+from typing import Any
 from urllib.parse import urlparse, urlunparse
 
 import httpx
@@ -132,21 +133,78 @@ async def _probe_ollama(
             )
 
 
+def _parse_agy_models_output(output: str) -> list[ModelInfo]:
+    """Parse tab-separated `agy models` output into ModelInfo entries."""
+    models: list[ModelInfo] = []
+    for line in output.splitlines():
+        if "\t" not in line:
+            continue
+        model_id, display_name = line.split("\t", 1)
+        model_id = model_id.strip()
+        display_name = display_name.strip() or model_id
+        if not model_id:
+            continue
+        models.append(
+            ModelInfo(
+                id=model_id,
+                display_name=display_name,
+                provider="agy",
+                base_url=None,
+                is_local=False,
+            )
+        )
+    return models
+
+
+async def _probe_agy() -> tuple[list[ModelInfo], ProviderStatus]:
+    """Query `agy models` subprocess for authenticated Google AI Pro models."""
+    agy_exe = shutil.which("agy")
+    if not agy_exe:
+        return [], ProviderStatus(
+            provider="agy",
+            online=False,
+            error="agy CLI not found on PATH",
+        )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            agy_exe,
+            "models",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout_bytes, stderr_bytes = await asyncio.wait_for(proc.communicate(), timeout=6.0)
+        stdout_text = stdout_bytes.decode("utf-8", errors="replace")
+        stderr_text = stderr_bytes.decode("utf-8", errors="replace").strip()
+        models = _parse_agy_models_output(stdout_text)
+        if models:
+            return models, ProviderStatus(provider="agy", online=True)
+        return [], ProviderStatus(
+            provider="agy",
+            online=False,
+            error=stderr_text or "No models returned by agy models",
+        )
+    except Exception as exc:
+        return [], ProviderStatus(provider="agy", online=False, error=str(exc))
+
+
 async def discover_models(
     settings: AppSettings,
     client: httpx.AsyncClient | None = None,
 ) -> tuple[list[ModelInfo], list[ProviderStatus]]:
-    """Concurrently probe configured local model providers."""
+    """Concurrently probe configured local and optional cloud model providers."""
     owns_client = client is None
     if owns_client:
         client = httpx.AsyncClient()
     assert client is not None
 
     try:
-        results = await asyncio.gather(
+        tasks: list[Any] = [
             _probe_lmstudio(client, settings),
             _probe_ollama(client, settings),
-        )
+        ]
+        if not settings.local_only_lock:
+            tasks.append(_probe_agy())
+        results = await asyncio.gather(*tasks)
     finally:
         if owns_client:
             await client.aclose()
@@ -157,33 +215,20 @@ async def discover_models(
         models.extend(provider_models)
         statuses.append(status)
 
-    if not settings.local_only_lock:
-        if resolve_gemini_api_key(settings):
-            for model_id, label in (
-                ("gemini-2.5-pro", "Gemini 2.5 Pro"),
-                ("gemini-2.5-flash", "Gemini 2.5 Flash"),
-            ):
-                models.append(
-                    ModelInfo(
-                        id=model_id,
-                        display_name=label,
-                        provider="gemini",
-                        base_url=None,
-                        is_local=False,
-                    )
-                )
-            statuses.append(ProviderStatus(provider="gemini", online=True))
-
-        if shutil.which("agy"):
+    if not settings.local_only_lock and resolve_gemini_api_key(settings):
+        for model_id, label in (
+            ("gemini-2.5-pro", "Gemini 2.5 Pro"),
+            ("gemini-2.5-flash", "Gemini 2.5 Flash"),
+        ):
             models.append(
                 ModelInfo(
-                    id="agy-default",
-                    display_name="agy CLI (Google AI Pro)",
-                    provider="agy",
+                    id=model_id,
+                    display_name=label,
+                    provider="gemini",
                     base_url=None,
                     is_local=False,
                 )
             )
-            statuses.append(ProviderStatus(provider="agy", online=True))
+        statuses.append(ProviderStatus(provider="gemini", online=True))
 
     return models, statuses

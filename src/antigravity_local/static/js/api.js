@@ -12,6 +12,22 @@ export async function fetchModels(refresh = false) {
   return res.json();
 }
 
+export async function fetchLmStudioStatus() {
+  const res = await fetch("/api/models/lmstudio/status");
+  if (!res.ok) {
+    throw new Error(`Failed to check LM Studio status (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function startLmStudio() {
+  const res = await fetch("/api/models/lmstudio/start", { method: "POST" });
+  if (!res.ok) {
+    throw new Error(`Failed to start LM Studio (${res.status})`);
+  }
+  return res.json();
+}
+
 export async function fetchSettings() {
   const res = await fetch("/api/settings");
   if (!res.ok) {
