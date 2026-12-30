@@ -50,6 +50,11 @@ class AppSettings(BaseModel):
     custom_endpoints: list[CustomEndpoint] = Field(default_factory=list)
     litert_model_paths: list[str] = Field(default_factory=list)
     litert_backend: Literal["cpu", "gpu", "npu"] = Field(default="gpu")
+    media_output_dirs: list[str] = Field(
+        default_factory=lambda: [r"D:\AI\ComfyUI_windows_portable\output"]
+    )
+    comfyui_url: str = Field(default="http://127.0.0.1:8188")
+    comfyui_dir: str = Field(default=r"D:\AI\ComfyUI_windows_portable")
     host: str = Field(default="127.0.0.1")
     port: int = Field(default=8765)
 
