@@ -366,6 +366,51 @@ export async function renameSession(sessionId, title) {
   return res.json();
 }
 
+export async function updateSessionParams(sessionId, params) {
+  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Failed to update session parameters (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchPromptTemplates() {
+  const res = await fetch("/api/chat/templates");
+  if (!res.ok) {
+    throw new Error(`Failed to load prompt templates (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function savePromptTemplate(template) {
+  const res = await fetch("/api/chat/templates", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(template),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Failed to save template (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function deletePromptTemplate(templateId) {
+  const res = await fetch(`/api/chat/templates/${encodeURIComponent(templateId)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Failed to delete template (${res.status})`);
+  }
+  return res.json();
+}
+
 export async function deleteSession(sessionId) {
   const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
     method: "DELETE",

@@ -30,6 +30,12 @@ from antigravity_local.services.orchestration_presets import (
     list_presets,
     save_preset,
 )
+from antigravity_local.services.prompt_templates import (
+    PromptTemplate,
+    delete_template,
+    list_templates,
+    save_template,
+)
 from antigravity_local.services.session_store import (
     ChatMessage,
     ToolCallRecord,
@@ -56,6 +62,9 @@ class ChatStreamRequest(BaseModel):
     save_user_message: bool = Field(default=True)
     require_tool_approval: bool | None = Field(default=None)
     attachments: list[ChatAttachment] = Field(default_factory=list)
+    system_prompt: str | None = Field(default=None)
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    max_tokens: int | None = Field(default=None, ge=1, le=1_000_000)
 
 
 class ChatStopRequest(BaseModel):
@@ -365,6 +374,22 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
         provider=target_provider,
         attachments_meta=attachments_meta,
     )
+    existing_session = get_session(payload.session_id)
+    effective_system_prompt = (
+        payload.system_prompt
+        if payload.system_prompt is not None
+        else (existing_session.system_prompt if existing_session else None)
+    )
+    effective_temperature = (
+        payload.temperature
+        if payload.temperature is not None
+        else (existing_session.temperature if existing_session else None)
+    )
+    effective_max_tokens = (
+        payload.max_tokens
+        if payload.max_tokens is not None
+        else (existing_session.max_tokens if existing_session else None)
+    )
     sdk_mcp_servers = build_sdk_mcp_servers(payload.enabled_mcp_servers)
 
     async def event_generator() -> AsyncIterator[str]:
@@ -387,6 +412,9 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
             mcp_server_names=payload.enabled_mcp_servers or None,
             require_tool_approval=payload.require_tool_approval,
             images=sdk_images or None,
+            system_prompt=effective_system_prompt,
+            temperature=effective_temperature,
+            max_tokens=effective_max_tokens,
         ):
             ev = item["event"]
             data = item["data"]
@@ -552,3 +580,40 @@ async def orchestration_delete_preset(preset_id: str) -> dict[str, Any]:
             detail=f"Preset '{preset_id}' not found.",
         )
     return {"deleted": True, "id": preset_id}
+
+
+@router.get("/templates")
+async def chat_list_templates() -> dict[str, list[dict[str, Any]]]:
+    """Return built-in and user-saved prompt templates."""
+    return {"templates": [t.model_dump() for t in list_templates()]}
+
+
+@router.post("/templates")
+async def chat_save_template(payload: PromptTemplate) -> dict[str, Any]:
+    """Save or update a user prompt template."""
+    try:
+        saved = save_template(payload)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    return saved.model_dump()
+
+
+@router.delete("/templates/{template_id}")
+async def chat_delete_template(template_id: str) -> dict[str, Any]:
+    """Delete a user-saved prompt template."""
+    try:
+        deleted = delete_template(template_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Template '{template_id}' not found.",
+        )
+    return {"deleted": True, "id": template_id}

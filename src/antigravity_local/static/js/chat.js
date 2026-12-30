@@ -10,48 +10,253 @@ function escapeHtml(text) {
     .replace(/"/g, "&quot;");
 }
 
+const CODE_KEYWORDS = new Set([
+  "async", "await", "break", "case", "catch", "class", "const", "continue",
+  "def", "default", "delete", "do", "elif", "else", "enum", "export", "extends",
+  "false", "finally", "fn", "for", "from", "function", "if", "impl", "import",
+  "in", "interface", "is", "lambda", "let", "match", "new", "nil", "none",
+  "not", "null", "or", "pass", "pub", "raise", "return", "self", "struct",
+  "super", "switch", "this", "throw", "true", "try", "type", "typeof", "undefined",
+  "using", "var", "void", "while", "with", "yield", "select", "where", "insert",
+  "update", "create", "table", "join", "group", "order", "by", "limit",
+]);
+
+function highlightCode(escapedCode, lang) {
+  const normLang = (lang || "").trim().toLowerCase();
+  if (!normLang) return escapedCode;
+  const tokenRe =
+    /(\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|&quot;(?:\\.|[^&]|&(?!quot;))*?&quot;|'(?:\\.|[^'])*?'|`[^`]*?`|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+
+  return escapedCode.replace(tokenRe, (tok, _g, offset, full) => {
+    if (tok.startsWith("//") || tok.startsWith("/*") || (tok.startsWith("#") && !normLang.startsWith("html"))) {
+      return `<span class="tok-comment">${tok}</span>`;
+    }
+    if (tok.startsWith("&quot;") || tok.startsWith("'") || tok.startsWith("`")) {
+      const after = full.slice(offset + tok.length);
+      if (normLang === "json" && /^\s*:/.test(after)) {
+        return `<span class="tok-key">${tok}</span>`;
+      }
+      return `<span class="tok-string">${tok}</span>`;
+    }
+    if (/^\d/.test(tok)) {
+      return `<span class="tok-num">${tok}</span>`;
+    }
+    if (CODE_KEYWORDS.has(tok.toLowerCase())) {
+      return `<span class="tok-kw">${tok}</span>`;
+    }
+    return tok;
+  });
+}
+
+function isSafeLinkUrl(url) {
+  const trimmed = (url || "").trim();
+  return /^(https?:\/\/|mailto:)/i.test(trimmed);
+}
+
+function renderInline(escapedText) {
+  const inlineCodes = [];
+  let text = escapedText.replace(/`([^`]+)`/g, (_, code) => {
+    const idx = inlineCodes.length;
+    inlineCodes.push(`<code>${code}</code>`);
+    return `\u0000INLINECODE_${idx}\u0000`;
+  });
+
+  // Safe links [label](url)
+  text = text.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, url) => {
+    const rawUrl = url.replace(/&amp;/g, "&").replace(/&quot;/g, '"');
+    if (!isSafeLinkUrl(rawUrl)) {
+      return `${label} (${url})`;
+    }
+    return `<a href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+  });
+
+  text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  text = text.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+  text = text.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+
+  return text.replace(/\u0000INLINECODE_(\d+)\u0000/g, (_, idx) => inlineCodes[Number(idx)] || "");
+}
+
+function splitTableRow(line) {
+  let trimmed = line.trim();
+  if (trimmed.startsWith("|")) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith("|")) trimmed = trimmed.slice(0, -1);
+  return trimmed.split("|").map((c) => c.trim());
+}
+
+function isTableDelimiter(line) {
+  const cells = splitTableRow(line);
+  return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c));
+}
+
+function parseTableAlignments(line) {
+  return splitTableRow(line).map((c) => {
+    if (c.startsWith(":") && c.endsWith(":")) return "center";
+    if (c.endsWith(":")) return "right";
+    if (c.startsWith(":")) return "left";
+    return "";
+  });
+}
+
 /**
- * Lightweight, XSS-safe Markdown renderer supporting fenced code blocks,
- * inline code, headings, bold/italic, and bullet lists.
+ * XSS-safe Markdown renderer supporting fenced code blocks with syntax highlighting,
+ * tables, ordered/unordered/task lists, blockquotes, links, headings, and inline formatting.
  */
 export function renderMarkdown(raw) {
   const codeBlocks = [];
-  const withPlaceholders = raw.replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+  const withPlaceholders = raw.replace(/```([\w-]*)\r?\n([\s\S]*?)```/g, (_, lang, code) => {
     const idx = codeBlocks.length;
-    const escapedCode = escapeHtml(code.replace(/\n$/, ""));
+    const cleanCode = code.replace(/\r?\n$/, "");
+    const escapedCode = escapeHtml(cleanCode);
+    const highlighted = highlightCode(escapedCode, lang);
+    const langLabel = lang ? `<span class="code-lang">${escapeHtml(lang)}</span>` : "";
     const langAttr = lang ? ` class="language-${escapeHtml(lang)}"` : "";
     codeBlocks.push(
-      `<pre><button type="button" class="copy-code-btn">Copy</button><code${langAttr}>${escapedCode}</code></pre>`
+      `<pre><div class="code-header">${langLabel}<button type="button" class="copy-code-btn">Copy</button></div><code${langAttr}>${highlighted}</code></pre>`
     );
-    return `\u0000CODEBLOCK_${idx}\u0000`;
+    return `\n\u0000CODEBLOCK_${idx}\u0000\n`;
   });
 
-  let html = escapeHtml(withPlaceholders);
+  const lines = escapeHtml(withPlaceholders).split(/\r?\n/);
+  const out = [];
+  let i = 0;
 
-  // Headings
-  html = html.replace(/^### (.+)$/gm, "<h3>$1</h3>");
-  html = html.replace(/^## (.+)$/gm, "<h2>$1</h2>");
-  html = html.replace(/^# (.+)$/gm, "<h1>$1</h1>");
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
 
-  // Inline code, bold, italic
-  html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
-  html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  html = html.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
 
-  // Paragraphs & line breaks
-  html = html
-    .split(/\n{2,}/)
-    .map((block) => {
-      const trimmed = block.trim();
-      if (!trimmed) return "";
-      if (/^<(h[1-3]|pre|ul|ol)/.test(trimmed) || trimmed.startsWith("\u0000CODEBLOCK_")) {
-        return trimmed;
+    if (/^\u0000CODEBLOCK_\d+\u0000$/.test(trimmed)) {
+      out.push(trimmed);
+      i += 1;
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      out.push("<hr />");
+      i += 1;
+      continue;
+    }
+
+    // Headings
+    const hMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+    if (hMatch) {
+      const level = hMatch[1].length;
+      out.push(`<h${level}>${renderInline(hMatch[2])}</h${level}>`);
+      i += 1;
+      continue;
+    }
+
+    // Blockquote
+    if (/^&gt;\s?/.test(trimmed)) {
+      const quoteLines = [];
+      while (i < lines.length && /^&gt;\s?/.test(lines[i].trim())) {
+        quoteLines.push(renderInline(lines[i].trim().replace(/^&gt;\s?/, "")));
+        i += 1;
       }
-      return `<p>${trimmed.replace(/\n/g, "<br />")}</p>`;
-    })
-    .join("\n");
+      out.push(`<blockquote>${quoteLines.join("<br />")}</blockquote>`);
+      continue;
+    }
 
-  // Restore code blocks
+    // GFM Table
+    if (
+      trimmed.includes("|") &&
+      i + 1 < lines.length &&
+      isTableDelimiter(lines[i + 1])
+    ) {
+      const headers = splitTableRow(lines[i]);
+      const aligns = parseTableAlignments(lines[i + 1]);
+      i += 2;
+      const bodyRows = [];
+      while (i < lines.length && lines[i].trim().includes("|") && lines[i].trim() !== "") {
+        bodyRows.push(splitTableRow(lines[i]));
+        i += 1;
+      }
+      const thHtml = headers
+        .map((cell, idx) => {
+          const align = aligns[idx] ? ` style="text-align:${aligns[idx]}"` : "";
+          return `<th${align}>${renderInline(cell)}</th>`;
+        })
+        .join("");
+      const rowsHtml = bodyRows
+        .map((row) => {
+          const tds = headers
+            .map((_, idx) => {
+              const align = aligns[idx] ? ` style="text-align:${aligns[idx]}"` : "";
+              return `<td${align}>${renderInline(row[idx] ?? "")}</td>`;
+            })
+            .join("");
+          return `<tr>${tds}</tr>`;
+        })
+        .join("");
+      out.push(
+        `<div class="md-table-wrap"><table><thead><tr>${thHtml}</tr></thead><tbody>${rowsHtml}</tbody></table></div>`
+      );
+      continue;
+    }
+
+    // Unordered list
+    if (/^[-*+]\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
+        let itemText = lines[i].trim().replace(/^[-*+]\s+/, "");
+        if (/^\[[xX ]\]\s+/.test(itemText)) {
+          const checked = /^\[[xX]\]/.test(itemText);
+          itemText = itemText.replace(/^\[[xX ]\]\s+/, "");
+          items.push(
+            `<li class="task-item"><input type="checkbox" disabled ${checked ? "checked" : ""} /> ${renderInline(itemText)}</li>`
+          );
+        } else {
+          items.push(`<li>${renderInline(itemText)}</li>`);
+        }
+        i += 1;
+      }
+      out.push(`<ul>${items.join("")}</ul>`);
+      continue;
+    }
+
+    // Ordered list
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        const itemText = lines[i].trim().replace(/^\d+\.\s+/, "");
+        items.push(`<li>${renderInline(itemText)}</li>`);
+        i += 1;
+      }
+      out.push(`<ol>${items.join("")}</ol>`);
+      continue;
+    }
+
+    // Paragraph
+    const paraLines = [];
+    while (i < lines.length) {
+      const cur = lines[i].trim();
+      if (
+        !cur ||
+        /^\u0000CODEBLOCK_\d+\u0000$/.test(cur) ||
+        /^(?:-{3,}|\*{3,}|_{3,})$/.test(cur) ||
+        /^#{1,4}\s+/.test(cur) ||
+        /^&gt;\s?/.test(cur) ||
+        /^[-*+]\s+/.test(cur) ||
+        /^\d+\.\s+/.test(cur) ||
+        (cur.includes("|") && i + 1 < lines.length && isTableDelimiter(lines[i + 1]))
+      ) {
+        break;
+      }
+      paraLines.push(renderInline(cur));
+      i += 1;
+    }
+    if (paraLines.length) {
+      out.push(`<p>${paraLines.join("<br />")}</p>`);
+    }
+  }
+
+  let html = out.join("\n");
   html = html.replace(/\u0000CODEBLOCK_(\d+)\u0000/g, (_, idx) => codeBlocks[Number(idx)] || "");
   return html;
 }
