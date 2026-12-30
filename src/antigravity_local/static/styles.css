@@ -886,6 +886,166 @@ select:focus, input:focus, textarea:focus {
   font-size: 13px;
 }
 
+.orch-modal {
+  max-width: 720px;
+  max-height: 88vh;
+  overflow-y: auto;
+}
+
+.preset-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.preset-bar select,
+.preset-bar input[type="text"] {
+  flex: 1;
+  min-width: 150px;
+}
+
+.orch-options-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-input);
+}
+
+#role-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.role-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-input);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.role-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.role-name-input {
+  width: 130px;
+  font-weight: 600;
+}
+
+.role-model-select {
+  flex: 1;
+  min-width: 200px;
+}
+
+.role-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.role-card-advanced summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.role-card-advanced-body {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.role-system-prompt {
+  width: 100%;
+  resize: vertical;
+  font-size: 12px;
+}
+
+.role-advanced-row {
+  display: grid;
+  grid-template-columns: 1fr 120px;
+  gap: 8px;
+}
+
+.orch-gate-slot {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.orch-notice {
+  font-size: 12px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-muted);
+}
+
+.orch-notice-warn {
+  border-color: rgba(245, 158, 11, 0.4);
+  background: var(--amber-bg);
+  color: var(--text);
+}
+
+.orch-notice-error {
+  border-color: rgba(239, 68, 68, 0.4);
+  background: rgba(239, 68, 68, 0.12);
+  color: #fca5a5;
+}
+
+.plan-approval-card,
+.recovery-card {
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: var(--amber-bg);
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plan-approval-head,
+.recovery-head {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.plan-edit-textarea {
+  width: 100%;
+  resize: vertical;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.plan-approval-actions,
+.recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.recovery-model-select {
+  flex: 1;
+  min-width: 180px;
+}
+
 .modal-actions {
   display: flex;
   justify-content: flex-end;

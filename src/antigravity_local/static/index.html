@@ -65,7 +65,12 @@
         </div>
 
         <div id="orchestration-controls" class="model-controls hidden">
+          <select id="preset-select" aria-label="Orchestration preset"></select>
           <button id="edit-roles-btn" class="btn" type="button">Configure Roles…</button>
+          <label class="lock-toggle" title="Pause after Planner to review or edit the plan before executing">
+            <input id="plan-gate-toggle" type="checkbox" />
+            <span>Plan Gate</span>
+          </label>
           <span id="orchestration-summary" class="muted small"></span>
         </div>
 
@@ -105,13 +110,32 @@
 
   <!-- Orchestration per-role model selection -->
   <div id="orchestration-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="orchestration-title">
-    <div class="modal">
-      <h2 id="orchestration-title">Choose models per role</h2>
+    <div class="modal orch-modal">
+      <h2 id="orchestration-title">Configure Orchestration Pipeline</h2>
       <p class="muted">
-        Orchestration needs a model for every role before execution. Local and cloud
-        models can be mixed; the Local-Only Lock is enforced per role.
+        Add, reorder, or customize roles, system prompts, fallbacks, and timeouts.
+        Local-Only Lock is enforced per role and fallback.
       </p>
+
+      <div class="preset-bar">
+        <select id="modal-preset-select" aria-label="Load preset"></select>
+        <button id="modal-delete-preset-btn" class="btn small-btn" type="button" title="Delete selected user preset">Delete Preset</button>
+        <input id="modal-preset-name" type="text" placeholder="Save as preset name…" autocomplete="off" />
+        <button id="modal-save-preset-btn" class="btn small-btn" type="button">Save Preset</button>
+      </div>
+
+      <div class="orch-options-grid">
+        <label class="check-field"><input id="orch-plan-gate" type="checkbox" /> Pause for plan approval after Planner</label>
+        <label class="check-field"><input id="orch-auto-fallback" type="checkbox" checked /> Auto-fallback on role error/timeout</label>
+        <label class="field"><span>Timeout (s)</span><input id="orch-timeout" type="number" min="5" max="1800" value="120" /></label>
+        <label class="field"><span>Max retries</span><input id="orch-max-retries" type="number" min="0" max="5" value="1" /></label>
+      </div>
+
       <div id="role-rows"></div>
+      <div>
+        <button id="add-role-btn" class="btn small-btn" type="button">+ Add Role</button>
+      </div>
+
       <p id="orchestration-error" class="error-text" role="alert"></p>
       <div class="modal-actions">
         <button id="orchestration-cancel-btn" class="btn" type="button">Cancel</button>

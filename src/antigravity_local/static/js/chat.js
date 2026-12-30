@@ -138,6 +138,7 @@ export function createAssistantMessage(container, meta = {}) {
     </details>
     <div class="tool-calls-list hidden"></div>
     <div class="msg-body"><span class="muted">Waiting for response…</span></div>
+    <div class="orch-gate-slot hidden"></div>
   `;
   container.appendChild(card);
   container.scrollTop = container.scrollHeight;
@@ -146,6 +147,7 @@ export function createAssistantMessage(container, meta = {}) {
   const thoughtsContent = card.querySelector(".thoughts-content");
   const toolCallsList = card.querySelector(".tool-calls-list");
   const bodyEl = card.querySelector(".msg-body");
+  const orchGateSlot = card.querySelector(".orch-gate-slot");
 
   let thoughtText = "";
   let answerText = "";
@@ -365,6 +367,180 @@ export function createAssistantMessage(container, meta = {}) {
     },
     getToolCalls() {
       return toolRecords.map((r) => ({ ...r }));
+    },
+    addOrchestrationNotice(text, variant = "info") {
+      orchGateSlot.classList.remove("hidden");
+      const notice = document.createElement("div");
+      const safeVariant = ["info", "warn", "error", "ok"].includes(variant) ? variant : "info";
+      notice.className = `orch-notice orch-notice-${safeVariant}`;
+      notice.textContent = text;
+      orchGateSlot.appendChild(notice);
+      container.scrollTop = container.scrollHeight;
+    },
+    requestPlanApproval(data, onDecision) {
+      orchGateSlot.classList.remove("hidden");
+      const gate = document.createElement("div");
+      gate.className = "plan-approval-card";
+      gate.dataset.approvalId = data.approval_id || "";
+
+      const header = document.createElement("div");
+      header.className = "plan-approval-head";
+      header.textContent = `Review Plan before handing off to ${data.next_role || "executor"}`;
+
+      const textarea = document.createElement("textarea");
+      textarea.className = "plan-edit-textarea";
+      textarea.rows = 8;
+      textarea.value = data.plan || "";
+
+      const actions = document.createElement("div");
+      actions.className = "plan-approval-actions";
+
+      const rejectBtn = document.createElement("button");
+      rejectBtn.type = "button";
+      rejectBtn.className = "btn small-btn tool-deny-btn";
+      rejectBtn.textContent = "Reject & Stop";
+
+      const approveBtn = document.createElement("button");
+      approveBtn.type = "button";
+      approveBtn.className = "btn small-btn tool-approve-btn";
+      approveBtn.textContent = "Approve & Execute";
+
+      const submitDecision = async (approved) => {
+        approveBtn.disabled = true;
+        rejectBtn.disabled = true;
+        textarea.disabled = true;
+        const edited = textarea.value;
+        const ok = await onDecision(approved, edited);
+        if (ok === false) {
+          approveBtn.disabled = false;
+          rejectBtn.disabled = false;
+          textarea.disabled = false;
+        }
+      };
+
+      approveBtn.addEventListener("click", () => submitDecision(true));
+      rejectBtn.addEventListener("click", () => submitDecision(false));
+
+      actions.append(rejectBtn, approveBtn);
+      gate.append(header, textarea, actions);
+      orchGateSlot.appendChild(gate);
+      container.scrollTop = container.scrollHeight;
+    },
+    resolvePlanApproval(data) {
+      const gate = orchGateSlot.querySelector(
+        `.plan-approval-card[data-approval-id="${CSS.escape(data.approval_id || "")}"]`
+      );
+      if (!gate) return;
+      const badge = document.createElement("span");
+      if (data.approved) {
+        badge.className = "tool-status-pill completed";
+        badge.textContent = data.edited ? "Plan Approved (Edited)" : "Plan Approved";
+      } else {
+        badge.className = "tool-status-pill denied";
+        badge.textContent = "Plan Rejected";
+      }
+      gate.innerHTML = "";
+      gate.appendChild(badge);
+    },
+    requestRoleRecovery(data, models = [], onDecision) {
+      orchGateSlot.classList.remove("hidden");
+      const rec = document.createElement("div");
+      rec.className = "recovery-card";
+      rec.dataset.recoveryId = data.recovery_id || "";
+
+      const head = document.createElement("div");
+      head.className = "recovery-head";
+      head.textContent = `Role "${data.role || "role"}" failed: ${data.error || "Unknown error"}`;
+
+      const controls = document.createElement("div");
+      controls.className = "recovery-actions";
+
+      const select = document.createElement("select");
+      select.className = "recovery-model-select";
+      const sameOpt = document.createElement("option");
+      sameOpt.value = "";
+      sameOpt.textContent = `Retry with current (${data.model || "model"})`;
+      select.appendChild(sameOpt);
+
+      for (const m of models) {
+        const opt = document.createElement("option");
+        opt.value = `${m.provider}::${m.id}`;
+        opt.textContent = `[${m.provider}] ${m.display_name || m.id}`;
+        select.appendChild(opt);
+      }
+
+      const retryBtn = document.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "btn primary small-btn";
+      retryBtn.textContent = "Retry Role";
+
+      const buttons = [retryBtn];
+      let fallbackBtn = null;
+      if (data.has_fallback) {
+        fallbackBtn = document.createElement("button");
+        fallbackBtn.type = "button";
+        fallbackBtn.className = "btn small-btn";
+        fallbackBtn.textContent = "Use Fallback";
+        buttons.push(fallbackBtn);
+      }
+
+      const abortBtn = document.createElement("button");
+      abortBtn.type = "button";
+      abortBtn.className = "btn small-btn tool-deny-btn";
+      abortBtn.textContent = "Abort";
+      buttons.push(abortBtn);
+
+      const submitRecovery = async (action) => {
+        for (const b of buttons) b.disabled = true;
+        select.disabled = true;
+        let override = {};
+        if (action === "retry" && select.value) {
+          const picked = models.find((m) => `${m.provider}::${m.id}` === select.value);
+          if (picked) {
+            override = {
+              model: picked.id,
+              provider: picked.provider,
+              base_url: picked.base_url || null,
+            };
+          }
+        }
+        const ok = await onDecision(action, override);
+        if (ok === false) {
+          for (const b of buttons) b.disabled = false;
+          select.disabled = false;
+        }
+      };
+
+      retryBtn.addEventListener("click", () => submitRecovery("retry"));
+      if (fallbackBtn) {
+        fallbackBtn.addEventListener("click", () => submitRecovery("fallback"));
+      }
+      abortBtn.addEventListener("click", () => submitRecovery("abort"));
+
+      controls.append(select, retryBtn);
+      if (fallbackBtn) controls.appendChild(fallbackBtn);
+      controls.appendChild(abortBtn);
+      rec.append(head, controls);
+      orchGateSlot.appendChild(rec);
+      container.scrollTop = container.scrollHeight;
+    },
+    resolveRoleRecovery(data) {
+      const rec = orchGateSlot.querySelector(
+        `.recovery-card[data-recovery-id="${CSS.escape(data.recovery_id || "")}"]`
+      );
+      if (!rec) return;
+      const badge = document.createElement("span");
+      const action = data.action || "abort";
+      badge.className =
+        action === "abort" ? "tool-status-pill denied" : "tool-status-pill completed";
+      badge.textContent =
+        action === "abort"
+          ? "Aborted"
+          : action === "fallback"
+          ? "Switched to Fallback"
+          : `Retrying (${data.model || "role"})`;
+      rec.innerHTML = "";
+      rec.appendChild(badge);
     },
   };
 }
