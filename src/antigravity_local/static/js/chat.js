@@ -136,6 +136,7 @@ export function createAssistantMessage(container, meta = {}) {
       <summary>Thinking / Reasoning</summary>
       <div class="thoughts-content"></div>
     </details>
+    <div class="tool-calls-list hidden"></div>
     <div class="msg-body"><span class="muted">Waiting for response…</span></div>
   `;
   container.appendChild(card);
@@ -143,10 +144,114 @@ export function createAssistantMessage(container, meta = {}) {
 
   const thoughtsBox = card.querySelector(".thoughts-box");
   const thoughtsContent = card.querySelector(".thoughts-content");
+  const toolCallsList = card.querySelector(".tool-calls-list");
   const bodyEl = card.querySelector(".msg-body");
 
   let thoughtText = "";
   let answerText = "";
+  const toolCardMap = new Map();
+  const toolRecords = [];
+
+  const ALLOWED_TOOL_STATUSES = new Set([
+    "running",
+    "approval",
+    "completed",
+    "error",
+    "denied",
+  ]);
+
+  function normalizeStatus(status, fallback = "completed") {
+    return ALLOWED_TOOL_STATUSES.has(status) ? status : fallback;
+  }
+
+  function formatDuration(durationMs) {
+    if (durationMs === null || durationMs === undefined) return "";
+    if (durationMs < 1000) return `${durationMs} ms`;
+    return `${(durationMs / 1000).toFixed(2)} s`;
+  }
+
+  function statusLabel(status) {
+    if (status === "running") return "Running";
+    if (status === "approval") return "Awaiting Approval";
+    if (status === "completed") return "Done";
+    if (status === "error") return "Error";
+    if (status === "denied") return "Denied";
+    return status || "Done";
+  }
+
+  function updateStatusPill(pill, status) {
+    const safeStatus = normalizeStatus(status);
+    pill.className = `tool-status-pill ${safeStatus}`;
+    pill.textContent = statusLabel(safeStatus);
+  }
+
+  function createToolCardElement(data) {
+    const details = document.createElement("details");
+    details.className = "tool-card";
+    details.dataset.callId = data.call_id;
+
+    const serverTag = data.server_name
+      ? `<span class="tool-server-tag">${escapeHtml(data.server_name)}</span>`
+      : "";
+    const roleTag = data.role
+      ? `<span class="tool-server-tag">${escapeHtml(data.role)}</span>`
+      : "";
+
+    const argsJson = JSON.stringify(data.args || {}, null, 2);
+    const initialStatus = normalizeStatus(
+      data.status || (data.approval_required ? "approval" : "running"),
+      "running"
+    );
+
+    details.innerHTML = `
+      <summary class="tool-card-summary">
+        <span class="tool-status-pill ${escapeHtml(initialStatus)}">${escapeHtml(statusLabel(initialStatus))}</span>
+        <span class="tool-name">${escapeHtml(data.name || "tool")}</span>
+        ${serverTag}
+        ${roleTag}
+        <span class="tool-duration">${escapeHtml(formatDuration(data.duration_ms))}</span>
+      </summary>
+      <div class="tool-card-body">
+        <div class="tool-approval-bar hidden"></div>
+        <div class="tool-section">
+          <div class="tool-section-label">Arguments</div>
+          <pre class="tool-pre"><code>${escapeHtml(argsJson)}</code></pre>
+        </div>
+        <div class="tool-section tool-output-section hidden">
+          <div class="tool-section-label">Output</div>
+          <pre class="tool-pre"><code></code></pre>
+        </div>
+      </div>
+    `;
+    return details;
+  }
+
+  function ensureToolEntry(data) {
+    const callId = data.call_id || `tool-${toolRecords.length + 1}`;
+    let entry = toolCardMap.get(callId);
+    if (entry) return entry;
+
+    const record = {
+      call_id: callId,
+      name: data.name || "tool",
+      server_name: data.server_name || null,
+      args: data.args || {},
+      output: data.output ?? null,
+      error: data.error ?? null,
+      status: data.status || "running",
+      duration_ms: data.duration_ms ?? null,
+      approval_required: Boolean(data.approval_required),
+      approved: data.approved ?? null,
+    };
+    const el = createToolCardElement({ ...data, call_id: callId });
+    toolCallsList.classList.remove("hidden");
+    toolCallsList.appendChild(el);
+    entry = { el, record };
+    toolCardMap.set(callId, entry);
+    toolRecords.push(record);
+    container.scrollTop = container.scrollHeight;
+    return entry;
+  }
 
   return {
     card,
@@ -160,6 +265,83 @@ export function createAssistantMessage(container, meta = {}) {
       thoughtText += chunk;
       thoughtsBox.classList.remove("hidden");
       thoughtsContent.textContent = thoughtText;
+      container.scrollTop = container.scrollHeight;
+    },
+    addToolStart(data) {
+      ensureToolEntry({ ...data, status: data.approval_required ? "approval" : "running" });
+    },
+    requestToolApproval(data, onDecision) {
+      const entry = ensureToolEntry({ ...data, approval_required: true, status: "approval" });
+      entry.el.open = true;
+      const pill = entry.el.querySelector(".tool-status-pill");
+      updateStatusPill(pill, "approval");
+
+      const bar = entry.el.querySelector(".tool-approval-bar");
+      bar.classList.remove("hidden");
+      bar.innerHTML = `
+        <span class="tool-approval-prompt">Approval required before running this tool.</span>
+        <div class="tool-approval-actions">
+          <button type="button" class="btn small-btn tool-approve-btn">Approve</button>
+          <button type="button" class="btn small-btn tool-deny-btn">Deny</button>
+        </div>
+      `;
+
+      const approveBtn = bar.querySelector(".tool-approve-btn");
+      const denyBtn = bar.querySelector(".tool-deny-btn");
+      const handleChoice = async (approved) => {
+        approveBtn.disabled = true;
+        denyBtn.disabled = true;
+        const ok = await onDecision(approved);
+        if (ok === false) {
+          approveBtn.disabled = false;
+          denyBtn.disabled = false;
+        }
+      };
+      approveBtn.addEventListener("click", () => handleChoice(true));
+      denyBtn.addEventListener("click", () => handleChoice(false));
+      container.scrollTop = container.scrollHeight;
+    },
+    resolveToolApproval(data) {
+      const entry = toolCardMap.get(data.call_id);
+      if (!entry) return;
+      entry.record.approved = Boolean(data.approved);
+      const pill = entry.el.querySelector(".tool-status-pill");
+      updateStatusPill(pill, data.approved ? "running" : "denied");
+      const bar = entry.el.querySelector(".tool-approval-bar");
+      bar.classList.remove("hidden");
+      bar.innerHTML = data.approved
+        ? `<span class="tool-status-pill completed">Approved</span>`
+        : `<span class="tool-status-pill denied">Denied</span>`;
+    },
+    completeToolCall(data) {
+      const entry = ensureToolEntry(data);
+      const finalStatus = data.status || (data.error ? "error" : "completed");
+      entry.record.status = finalStatus;
+      entry.record.output = data.output ?? null;
+      entry.record.error = data.error ?? null;
+      entry.record.duration_ms = data.duration_ms ?? null;
+
+      const pill = entry.el.querySelector(".tool-status-pill");
+      updateStatusPill(pill, finalStatus);
+
+      const durEl = entry.el.querySelector(".tool-duration");
+      durEl.textContent = formatDuration(data.duration_ms);
+
+      const outSection = entry.el.querySelector(".tool-output-section");
+      const outLabel = outSection.querySelector(".tool-section-label");
+      const outCode = outSection.querySelector("code");
+
+      if (data.error) {
+        outSection.classList.remove("hidden");
+        outLabel.textContent = finalStatus === "denied" ? "Denied" : "Error";
+        outCode.textContent = data.error;
+        outCode.classList.add("error-text");
+      } else if (data.output !== null && data.output !== undefined && data.output !== "") {
+        outSection.classList.remove("hidden");
+        outLabel.textContent = "Output";
+        outCode.textContent = data.output;
+        outCode.classList.remove("error-text");
+      }
       container.scrollTop = container.scrollHeight;
     },
     appendToken(chunk) {
@@ -181,6 +363,9 @@ export function createAssistantMessage(container, meta = {}) {
     getThoughtText() {
       return thoughtText;
     },
+    getToolCalls() {
+      return toolRecords.map((r) => ({ ...r }));
+    },
   };
 }
 
@@ -194,6 +379,15 @@ export function renderSavedAssistantMessage(container, msg, index, models = []) 
   });
   if (msg.thoughts) {
     controller.appendThought(msg.thoughts);
+  }
+  if (Array.isArray(msg.tool_calls)) {
+    for (const tc of msg.tool_calls) {
+      controller.addToolStart(tc);
+      if (tc.approval_required && tc.approved !== null && tc.approved !== undefined) {
+        controller.resolveToolApproval(tc);
+      }
+      controller.completeToolCall(tc);
+    }
   }
   if (msg.content) {
     controller.appendToken(msg.content);

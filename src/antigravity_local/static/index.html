@@ -75,6 +75,11 @@
           <input id="local-only-lock" type="checkbox" checked />
           <span>Local-Only Lock</span>
         </label>
+
+        <label class="lock-toggle approval-toggle" title="Pause and request approval before shell commands, file writes, or write-capable MCP tools">
+          <input id="tool-approval-toggle" type="checkbox" />
+          <span>Tool Approval</span>
+        </label>
       </header>
 
       <div id="lmstudio-banner" class="startup-banner hidden" role="status">
@@ -130,6 +135,7 @@
       <label class="field"><span>Port</span>
         <input id="setting-port" type="number" min="1" max="65535" /></label>
       <label class="check-field"><input id="setting-local-only-lock" type="checkbox" /> Local-Only Lock</label>
+      <label class="check-field"><input id="setting-tool-approval" type="checkbox" /> Require approval before shell, file write, or write-capable MCP tools</label>
       <label class="check-field"><input id="setting-lightweight" type="checkbox" /> Use <code>.lightweight()</code> preset for local models</label>
       <p id="settings-error" class="error-text" role="alert"></p>
       <div class="modal-actions">

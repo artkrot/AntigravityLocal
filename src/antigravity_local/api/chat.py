@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -23,6 +24,7 @@ from antigravity_local.services.discovery import discover_models
 from antigravity_local.services.mcp_loader import build_sdk_mcp_servers
 from antigravity_local.services.session_store import (
     ChatMessage,
+    ToolCallRecord,
     append_message,
     get_session,
     validate_session_id,
@@ -44,6 +46,7 @@ class ChatStreamRequest(BaseModel):
     enabled_skills: list[str] = Field(default_factory=list)
     enabled_mcp_servers: list[str] = Field(default_factory=list)
     save_user_message: bool = Field(default=True)
+    require_tool_approval: bool | None = Field(default=None)
 
 
 class ChatStopRequest(BaseModel):
@@ -52,8 +55,60 @@ class ChatStopRequest(BaseModel):
     session_id: str = Field(default="default")
 
 
+class ToolApprovalRequest(BaseModel):
+    """Request body for approving or denying a paused tool call."""
+
+    approval_id: str = Field(min_length=1)
+    approved: bool
+    reason: str | None = Field(default=None)
+
+
 def _format_sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+def _record_tool_event(
+    event: str,
+    data: dict[str, Any],
+    tool_calls_by_id: dict[str, ToolCallRecord],
+    tool_call_order: list[str],
+) -> None:
+    """Update per-turn tool call records from an emitted SSE tool event."""
+    call_id = data.get("call_id")
+    if not call_id:
+        return
+
+    if event == "tool_start":
+        if call_id not in tool_calls_by_id:
+            tool_call_order.append(call_id)
+        tool_calls_by_id[call_id] = ToolCallRecord(
+            call_id=call_id,
+            name=str(data.get("name") or "tool"),
+            server_name=data.get("server_name"),
+            args=data.get("args") if isinstance(data.get("args"), dict) else {},
+            status="running",
+            approval_required=bool(data.get("approval_required", False)),
+        )
+    elif event == "tool_approval_resolved":
+        rec = tool_calls_by_id.get(call_id)
+        if rec is not None:
+            rec.approved = bool(data.get("approved"))
+    elif event == "tool_end":
+        rec = tool_calls_by_id.get(call_id)
+        if rec is None:
+            tool_call_order.append(call_id)
+            rec = ToolCallRecord(
+                call_id=call_id,
+                name=str(data.get("name") or "tool"),
+                server_name=data.get("server_name"),
+            )
+            tool_calls_by_id[call_id] = rec
+        rec.output = data.get("output")
+        rec.error = data.get("error")
+        status_val = data.get("status")
+        if status_val in {"running", "completed", "error", "denied"}:
+            rec.status = status_val
+        rec.duration_ms = data.get("duration_ms")
 
 
 async def _model_selection_prompt_payload(missing_roles: list[str]) -> dict:
@@ -166,6 +221,8 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
         async def orch_generator() -> AsyncIterator[str]:
             thought_chunks: list[str] = []
             token_chunks: list[str] = []
+            tool_calls_by_id: dict[str, ToolCallRecord] = {}
+            tool_call_order: list[str] = []
             async for item in agent_manager.stream_orchestration(
                 session_id=payload.session_id,
                 message=payload.message,
@@ -175,6 +232,7 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
                 skills_paths=payload.enabled_skills or None,
                 mcp_servers=sdk_mcp_servers or None,
                 history=prior_history,
+                require_tool_approval=payload.require_tool_approval,
             ):
                 ev = item["event"]
                 data = item["data"]
@@ -182,11 +240,14 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
                     thought_chunks.append(data.get("text", ""))
                 elif ev == "token":
                     token_chunks.append(data.get("text", ""))
-                elif ev == "done" or (ev == "stopped" and token_chunks):
+                elif ev in {"tool_start", "tool_approval_resolved", "tool_end"}:
+                    _record_tool_event(ev, data, tool_calls_by_id, tool_call_order)
+                elif ev == "done" or (ev == "stopped" and (token_chunks or tool_call_order)):
                     assistant_msg = ChatMessage(
                         role="assistant",
                         content="".join(token_chunks),
                         thoughts="".join(thought_chunks) or None,
+                        tool_calls=[tool_calls_by_id[cid] for cid in tool_call_order],
                         model=orch_model_label,
                         provider="orchestration",
                     )
@@ -249,6 +310,8 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
     async def event_generator() -> AsyncIterator[str]:
         thought_chunks: list[str] = []
         token_chunks: list[str] = []
+        tool_calls_by_id: dict[str, ToolCallRecord] = {}
+        tool_call_order: list[str] = []
         async for item in agent_manager.stream_chat(
             session_id=payload.session_id,
             message=payload.message,
@@ -261,6 +324,7 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
             mcp_servers=sdk_mcp_servers or None,
             history=prior_history,
             mcp_server_names=payload.enabled_mcp_servers or None,
+            require_tool_approval=payload.require_tool_approval,
         ):
             ev = item["event"]
             data = item["data"]
@@ -268,11 +332,14 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
                 thought_chunks.append(data.get("text", ""))
             elif ev == "token":
                 token_chunks.append(data.get("text", ""))
-            elif ev == "done" or (ev == "stopped" and token_chunks):
+            elif ev in {"tool_start", "tool_approval_resolved", "tool_end"}:
+                _record_tool_event(ev, data, tool_calls_by_id, tool_call_order)
+            elif ev == "done" or (ev == "stopped" and (token_chunks or tool_call_order)):
                 assistant_msg = ChatMessage(
                     role="assistant",
                     content="".join(token_chunks),
                     thoughts="".join(thought_chunks) or None,
+                    tool_calls=[tool_calls_by_id[cid] for cid in tool_call_order],
                     model=target_model,
                     provider=target_provider,
                 )
@@ -310,3 +377,23 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
 async def chat_stop(payload: ChatStopRequest) -> dict[str, bool]:
     """Cancel an in-flight chat turn for the given session."""
     return {"stopped": agent_manager.stop(payload.session_id)}
+
+
+@router.post("/tool-approval")
+async def chat_tool_approval(payload: ToolApprovalRequest) -> dict[str, Any]:
+    """Approve or deny a paused tool call waiting on human-in-the-loop review."""
+    resolved = agent_manager.resolve_tool_approval(
+        payload.approval_id,
+        approved=payload.approved,
+        reason=payload.reason,
+    )
+    if not resolved:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Pending tool approval '{payload.approval_id}' not found or already resolved.",
+        )
+    return {
+        "resolved": True,
+        "approval_id": payload.approval_id,
+        "approved": payload.approved,
+    }

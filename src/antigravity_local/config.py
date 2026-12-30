@@ -33,6 +33,7 @@ class AppSettings(BaseModel):
     ollama_url: str = Field(default="http://localhost:11434/v1")
     local_only_lock: bool = Field(default=True)
     use_lightweight_preset: bool = Field(default=True)
+    require_tool_approval: bool = Field(default=False)
     gemini_api_key: str | None = Field(default=None)
     host: str = Field(default="127.0.0.1")
     port: int = Field(default=8765)

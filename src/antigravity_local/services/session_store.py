@@ -8,7 +8,7 @@ import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -34,6 +34,21 @@ def validate_session_id(session_id: str) -> str:
     return session_id
 
 
+class ToolCallRecord(BaseModel):
+    """Persisted record of a single tool call within an assistant turn."""
+
+    call_id: str
+    name: str
+    server_name: str | None = Field(default=None)
+    args: dict[str, Any] = Field(default_factory=dict)
+    output: str | None = Field(default=None)
+    error: str | None = Field(default=None)
+    status: Literal["running", "completed", "error", "denied"] = Field(default="completed")
+    duration_ms: int | None = Field(default=None)
+    approval_required: bool = Field(default=False)
+    approved: bool | None = Field(default=None)
+
+
 class ChatMessage(BaseModel):
     """A single persisted user or assistant message."""
 
@@ -41,6 +56,7 @@ class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
     content: str
     thoughts: str | None = Field(default=None)
+    tool_calls: list[ToolCallRecord] = Field(default_factory=list)
     model: str | None = Field(default=None)
     provider: str | None = Field(default=None)
     created_at: str = Field(default_factory=_utc_now_iso)
@@ -333,6 +349,13 @@ def branch_session(
     return save_session(branched)
 
 
+def _md_code_fence(text: str) -> str:
+    """Return a backtick fence longer than any backtick run in *text*."""
+    runs = re.findall(r"`+", text)
+    max_len = max((len(r) for r in runs), default=0)
+    return "`" * max(3, max_len + 1)
+
+
 def export_session_markdown(session: SessionRecord) -> str:
     """Render a SessionRecord as a readable Markdown transcript."""
     lines = [
@@ -373,6 +396,28 @@ def export_session_markdown(session: SessionRecord) -> str:
                     "",
                 ]
             )
+        if msg.tool_calls:
+            for tc in msg.tool_calls:
+                duration_str = f" ({tc.duration_ms} ms)" if tc.duration_ms is not None else ""
+                server_str = f" [{tc.server_name}]" if tc.server_name else ""
+                lines.extend(
+                    [
+                        "<details>",
+                        f"<summary>Tool: {tc.name}{server_str} — {tc.status}{duration_str}</summary>",
+                        "",
+                        "**Arguments:**",
+                        "```json",
+                        json.dumps(tc.args, indent=2, ensure_ascii=False),
+                        "```",
+                    ]
+                )
+                if tc.error:
+                    fence = _md_code_fence(tc.error)
+                    lines.extend(["", "**Error:**", fence, tc.error, fence])
+                elif tc.output is not None:
+                    fence = _md_code_fence(tc.output)
+                    lines.extend(["", "**Output:**", fence, tc.output, fence])
+                lines.extend(["", "</details>", ""])
         lines.append(msg.content)
         lines.append("")
 

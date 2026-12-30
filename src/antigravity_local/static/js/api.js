@@ -79,6 +79,23 @@ export async function stopChat(sessionId) {
   return res.json();
 }
 
+export async function respondToToolApproval(approvalId, approved, reason = null) {
+  const res = await fetch("/api/chat/tool-approval", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      approval_id: approvalId,
+      approved,
+      reason,
+    }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Tool approval failed (${res.status})`);
+  }
+  return res.json();
+}
+
 export async function fetchWorkspaceCapabilities(workspace = "") {
   const qs = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
   const res = await fetch(`/api/workspace/capabilities${qs}`);
@@ -242,6 +259,10 @@ export async function streamChat(payload, handlers, signal) {
 
       if (eventName === "thought") handlers.onThought?.(parsed.text || "");
       else if (eventName === "token") handlers.onToken?.(parsed.text || "");
+      else if (eventName === "tool_start") handlers.onToolStart?.(parsed);
+      else if (eventName === "tool_approval_required") handlers.onToolApprovalRequired?.(parsed);
+      else if (eventName === "tool_approval_resolved") handlers.onToolApprovalResolved?.(parsed);
+      else if (eventName === "tool_end") handlers.onToolEnd?.(parsed);
       else if (eventName === "session") handlers.onSession?.(parsed);
       else if (eventName === "done") handlers.onDone?.(parsed);
       else if (eventName === "stopped") handlers.onStopped?.(parsed);

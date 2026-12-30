@@ -9,6 +9,7 @@ import {
   fetchWorkspaceCapabilities,
   getSessionExportUrl,
   renameSession,
+  respondToToolApproval,
   startLmStudio,
   stopChat,
   streamChat,
@@ -83,6 +84,7 @@ const els = {
   orchSummary: document.getElementById("orchestration-summary"),
   privacyBadge: document.getElementById("privacy-badge"),
   localOnlyLock: document.getElementById("local-only-lock"),
+  toolApprovalToggle: document.getElementById("tool-approval-toggle"),
 
   statusLine: document.getElementById("status-line"),
   chatLog: document.getElementById("chat-log"),
@@ -104,6 +106,7 @@ const els = {
   settingHost: document.getElementById("setting-host"),
   settingPort: document.getElementById("setting-port"),
   settingLock: document.getElementById("setting-local-only-lock"),
+  settingToolApproval: document.getElementById("setting-tool-approval"),
   settingLightweight: document.getElementById("setting-lightweight"),
   settingsError: document.getElementById("settings-error"),
   settingsCancelBtn: document.getElementById("settings-cancel-btn"),
@@ -503,6 +506,7 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
       enabled_skills: enabledSkills,
       enabled_mcp_servers: enabledMcpServers,
       save_user_message: saveUserMessage,
+      require_tool_approval: Boolean(els.toolApprovalToggle.checked),
       orchestration: {
         enabled: true,
         roles: state.orchestrationRoles,
@@ -527,6 +531,7 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
       enabled_skills: enabledSkills,
       enabled_mcp_servers: enabledMcpServers,
       save_user_message: saveUserMessage,
+      require_tool_approval: Boolean(els.toolApprovalToggle.checked),
     };
   }
 
@@ -554,6 +559,39 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
       payload,
       {
         onThought: (chunk) => assistant.appendThought(chunk),
+        onToolStart: (data) => {
+          assistant.addToolStart(data);
+          setStatus(`Running tool: ${data.name}…`);
+        },
+        onToolApprovalRequired: (data) => {
+          setStatus(`Approval required for tool: ${data.name}`);
+          assistant.requestToolApproval(data, async (approved) => {
+            try {
+              await respondToToolApproval(
+                data.approval_id,
+                approved,
+                approved ? null : "Denied by user in UI."
+              );
+              return true;
+            } catch (err) {
+              setStatus(err.message);
+              const msg = String(err.message || "");
+              return msg.includes("not found") || msg.includes("already resolved");
+            }
+          });
+        },
+        onToolApprovalResolved: (data) => {
+          assistant.resolveToolApproval(data);
+          setStatus(
+            data.approved
+              ? `Approved ${data.name}; continuing…`
+              : `Denied ${data.name}; continuing…`
+          );
+        },
+        onToolEnd: (data) => {
+          assistant.completeToolCall(data);
+          setStatus("Streaming response…");
+        },
         onToken: (chunk) => assistant.appendToken(chunk),
         onSession: (info) => {
           localStorage.setItem("agl_active_session", info.session_id);
@@ -568,6 +606,7 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
             role: "assistant",
             content: assistant.getAnswerText(),
             thoughts: assistant.getThoughtText() || null,
+            tool_calls: assistant.getToolCalls(),
             model: usedModel,
             provider: usedProvider,
           });
@@ -631,6 +670,7 @@ function openSettingsModal() {
   els.settingHost.value = state.settings.host;
   els.settingPort.value = state.settings.port;
   els.settingLock.checked = state.settings.local_only_lock;
+  els.settingToolApproval.checked = Boolean(state.settings.require_tool_approval);
   els.settingLightweight.checked = state.settings.use_lightweight_preset;
   els.settingsModal.classList.remove("hidden");
 }
@@ -644,11 +684,13 @@ async function saveSettingsModal() {
     host: els.settingHost.value.trim() || "127.0.0.1",
     port: Number(els.settingPort.value) || 8765,
     local_only_lock: els.settingLock.checked,
+    require_tool_approval: els.settingToolApproval.checked,
     use_lightweight_preset: els.settingLightweight.checked,
   };
   try {
     state.settings = await updateSettings(updated);
     els.localOnlyLock.checked = state.settings.local_only_lock;
+    els.toolApprovalToggle.checked = Boolean(state.settings.require_tool_approval);
     els.settingsModal.classList.add("hidden");
     await refreshModels(true);
   } catch (err) {
@@ -883,6 +925,12 @@ async function init() {
     await refreshModels(true);
   });
 
+  els.toolApprovalToggle.addEventListener("change", async () => {
+    if (!state.settings) return;
+    const next = { ...state.settings, require_tool_approval: els.toolApprovalToggle.checked };
+    state.settings = await updateSettings(next);
+  });
+
   els.composer.addEventListener("submit", handleSend);
   els.stopBtn.addEventListener("click", handleStop);
   els.promptInput.addEventListener("keydown", (e) => {
@@ -912,6 +960,7 @@ async function init() {
   try {
     state.settings = await fetchSettings();
     els.localOnlyLock.checked = state.settings.local_only_lock;
+    els.toolApprovalToggle.checked = Boolean(state.settings.require_tool_approval);
   } catch (err) {
     setStatus(err.message);
   }

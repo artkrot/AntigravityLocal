@@ -4,11 +4,6 @@
 
 ---
 
-## 2. Live Tool-Call Activity Cards & Approval Gates
-- **Lifecycle Hook Streaming (`src/antigravity_local/services/agent_manager.py`):** Wire SDK `pre_tool` and `post_tool` hooks to emit `tool_start` and `tool_end` SSE events.
-- **Collapsible Tool Cards (`src/antigravity_local/static/js/chat.js`):** Render compact, collapsible cards showing tool name, arguments, output, and execution duration.
-- **Human-in-the-Loop Approval Gate:** Add an optional safety toggle to pause and request user approval before executing shell commands, file writes, or write-capable MCP tools.
-
 ## 3. Smarter Hybrid Orchestration
 - **Plan → Approve → Execute Gate:** Pause after the **Planner** role finishes so the user can review, edit, or approve the plan before handing off to the local **Executor**.
 - **Custom Roles & Presets:** Support adding/removing roles (e.g., *Planner → Coder → Reviewer*), configuring custom per-role system prompts, and saving 1-click orchestration presets.
