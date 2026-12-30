@@ -1813,3 +1813,10 @@ select:focus, input:focus, textarea:focus {
   border: 1px solid var(--border);
   border-radius: 4px;
 }
+
+
+.help-modal {
+  width: min(720px, 94vw);
+  max-height: 85vh;
+  overflow-y: auto;
+}

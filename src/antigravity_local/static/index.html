@@ -61,7 +61,7 @@
       </section>
 
       <div class="sidebar-footer">
-        <button id="open-help-btn" class="btn" type="button">Auth &amp; Setup Help</button>
+        <button id="open-help-btn" class="btn" type="button">Help &amp; Guide</button>
         <button id="open-settings-btn" class="btn" type="button">Settings</button>
       </div>
     </aside>
@@ -303,45 +303,98 @@
     </div>
   </div>
 
-  <!-- Auth & Setup Help -->
+  <!-- Help & Feature Guide -->
   <div id="help-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="help-title">
     <div class="modal help-modal">
-      <h2 id="help-title">Authentication &amp; Setup Help</h2>
+      <div class="diff-modal-head">
+        <h2 id="help-title">Help &amp; Feature Guide</h2>
+        <button id="help-close-btn" class="btn primary small-btn" type="button">Close</button>
+      </div>
+
       <div class="help-section">
-        <h3>1. Local Models (No Authentication Required)</h3>
+        <h3>1. Local Models &amp; Model Manager</h3>
         <p>
           <strong>LM Studio:</strong> Run <code>lms server start</code> or open LM Studio &rarr;
           <em>Developer</em> tab &rarr; <em>Start Server</em> (default <code>http://localhost:1234/v1</code>).
+          Click <strong>Models…</strong> in the top bar to list downloaded models and run <code>lms load</code> / <code>lms unload</code> directly from the UI.
         </p>
         <p>
           <strong>Ollama:</strong> Run <code>ollama serve</code> (default <code>http://localhost:11434/v1</code>).
+          Use <strong>Models…</strong> to auto-start Ollama or pull new models from the registry (requires Local-Only Lock off).
         </p>
-      </div>
-      <div class="help-section">
-        <h3>2. Google Gemini API (<code>GEMINI_API_KEY</code>)</h3>
         <p>
-          1. Create an API key at
-          <a href="https://aistudio.google.com/app/api-keys" target="_blank" rel="noopener noreferrer">Google AI Studio</a>.<br />
-          2. Open <strong>Settings</strong> and paste it into <strong>Gemini API Key</strong> (stored locally only).<br />
-          3. Turn <strong>Local-Only Lock</strong> OFF in the top bar to enable Cloud or Hybrid Orchestration.
+          <strong>Custom OpenAI-Compatible &amp; LiteRT:</strong> Open <strong>Settings</strong> to add custom endpoints (<code>llama.cpp</code>, <code>vLLM</code>, LAN servers with optional API keys) or register local LiteRT <code>.task</code> / <code>.litertlm</code> files (<code>gpu</code>, <code>cpu</code>, or <code>npu</code>).
         </p>
       </div>
+
       <div class="help-section">
-        <h3>3. Google AI Pro via <code>agy</code> CLI (Optional)</h3>
+        <h3>2. Cloud Models &amp; Local-Only Lock</h3>
         <p>
-          If you have the official <code>agy</code> CLI installed, authenticate once in your terminal with
-          <code>agy auth login</code>. When unlocked, it appears in the model dropdown.
+          <strong>Google Gemini API:</strong> Create a key at
+          <a href="https://aistudio.google.com/app/api-keys" target="_blank" rel="noopener noreferrer">Google AI Studio</a>,
+          paste it into <strong>Settings &rarr; Gemini API Key</strong> (stored locally only), and turn <strong>Local-Only Lock</strong> off.
+          Available Gemini models are discovered dynamically via Google's <code>/models</code> endpoint.
         </p>
-      </div>
-      <div class="help-section">
-        <h3>4. Hybrid Orchestration Mode</h3>
         <p>
-          Click <strong>Orchestration Mode</strong> in the top bar to assign different models to
-          <strong>Planner</strong> and <strong>Executor</strong> (e.g., Gemini 2.5 Pro + a local LM Studio model).
+          <strong>Google AI Pro via <code>agy</code> CLI (Optional):</strong> Run <code>agy auth login</code> in your terminal; when unlocked, <code>agy</code> models appear in the dropdown.
+        </p>
+        <p>
+          <strong>Privacy Badge:</strong> The top bar displays <code>Local Only — 127.0.0.1</code>, <code>Hybrid — Local + Cloud</code>, or <code>Cloud</code>. While <strong>Local-Only Lock</strong> is on, the backend blocks all cloud and non-loopback requests with <code>403 Forbidden</code>.
         </p>
       </div>
+
       <div class="help-section">
-        <h3>5. Keyboard Shortcuts</h3>
+        <h3>3. Hybrid Orchestration Mode</h3>
+        <p>
+          Switch to <strong>Orchestration Mode</strong> to chain multiple roles (e.g., <em>Planner &rarr; Executor</em> or <em>Planner &rarr; Coder &rarr; Reviewer</em>) across local and cloud models.
+          Choose a built-in or saved custom preset, or click <strong>Configure Roles…</strong> to customize role prompts, timeouts, retries, and fallback models.
+          Enable <strong>Plan Gate</strong> to review or edit the Planner's output before handing off, and use interactive recovery (Retry / Fallback / Abort) if a role fails.
+        </p>
+      </div>
+
+      <div class="help-section">
+        <h3>4. Conversations, Branching &amp; Export</h3>
+        <p>
+          Conversations auto-save locally with full multi-turn memory. Use the sidebar to search, rename, or delete chats.
+          Hover over any message to <strong>Edit &amp; Resend</strong>, <strong>Regenerate</strong> (even with a different model), or <strong>Branch</strong> into an independent conversation, and export any session to <strong>Markdown</strong> or <strong>JSON</strong>.
+        </p>
+      </div>
+
+      <div class="help-section">
+        <h3>5. Workspace, Attachments, Git Diffs, Skills &amp; MCP</h3>
+        <p>
+          Set a <strong>Workspace folder</strong> (or click <strong>Browse…</strong> / pick from recent workspaces) to enable file-aware tooling.
+          Type <code>@</code> in the composer to autocomplete and attach workspace files, or click <strong>📎</strong> / drag-and-drop / paste images and text files.
+          View modified files under <strong>Changes</strong> to inspect unified diffs or revert individual files, and toggle discovered <code>SKILL.md</code> skills and MCP servers per session.
+        </p>
+      </div>
+
+      <div class="help-section">
+        <h3>6. Tool Activity Cards &amp; Approval Gates</h3>
+        <p>
+          Agent tool calls appear as collapsible cards showing arguments, output, status, and duration.
+          Enable <strong>Tool Approval</strong> in the top bar (or Settings) to pause before shell commands, file writes, or write-capable MCP tools and click <strong>Approve</strong> or <strong>Deny</strong>.
+        </p>
+      </div>
+
+      <div class="help-section">
+        <h3>7. Live Telemetry HUD</h3>
+        <p>
+          The status bar above the composer tracks live streaming speed (<code>tok/s</code>), time-to-first-token (<code>TTFT</code>), context window usage bar, and estimated cost (<code>Local $0.00</code> with cloud-equivalent savings vs. cloud API cost), saved on each assistant message.
+        </p>
+      </div>
+
+      <div class="help-section">
+        <h3>8. Session Parameters, Templates, Markdown &amp; Theme</h3>
+        <p>
+          Click <strong>Params</strong> to set a per-session system prompt, temperature, and max output tokens.
+          Click <strong>Templates</strong> (or type <code>/</code> in the composer) to insert built-in slash commands (<code>/explain</code>, <code>/review</code>, <code>/refactor</code>, <code>/tests</code>, <code>/fix</code>, <code>/summarize</code>) or create your own.
+          Responses render GFM tables, task/ordered/unordered lists, blockquotes, safe links, and syntax-highlighted code blocks. Click <strong>☀ / ☾</strong> in the top bar to switch between Dark and Light themes.
+        </p>
+      </div>
+
+      <div class="help-section">
+        <h3>9. Keyboard Shortcuts</h3>
         <ul class="shortcuts-list">
           <li><kbd>Ctrl</kbd> + <kbd>K</kbd> — Quick model switcher</li>
           <li><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd> — Start a new chat</li>
@@ -350,9 +403,6 @@
           <li><kbd>@</kbd> — Attach a workspace file</li>
           <li><kbd>Enter</kbd> / <kbd>Shift</kbd> + <kbd>Enter</kbd> — Send / newline</li>
         </ul>
-      </div>
-      <div class="modal-actions">
-        <button id="help-close-btn" class="btn primary" type="button">Close</button>
       </div>
     </div>
   </div>
