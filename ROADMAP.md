@@ -4,11 +4,6 @@
 
 ---
 
-## 5. Deeper Local Model Control & Telemetry
-- **Model Load/Unload & Provider Controls (`src/antigravity_local/services/lmstudio_control.py`):** Add `lms load` / `lms unload` controls, Ollama auto-start and model pulling, custom OpenAI-compatible endpoints (llama.cpp, vLLM, LAN servers), and LiteRT support.
-- **Live Telemetry HUD:** Display tokens/sec, time-to-first-token (TTFT), context window usage bar, and estimated cloud vs. local (`$0`) cost per turn.
-- **Dynamic Gemini Model Discovery (`src/antigravity_local/services/discovery.py`):** Query Google's `/models` endpoint when Local-Only Lock is off instead of using hardcoded Gemini model IDs.
-
 ## 6. Prompting & UI Quality-of-Life
 - **Per-Session Parameters & Templates:** Add a system prompt editor, temperature/max-tokens controls, and reusable prompt templates / slash commands.
 - **Enhanced Markdown Rendering (`src/antigravity_local/static/js/chat.js`):** Support tables, ordered/unordered lists, links, blockquotes, and syntax highlighting in code blocks.

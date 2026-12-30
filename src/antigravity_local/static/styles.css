@@ -1465,3 +1465,135 @@ select:focus, input:focus, textarea:focus {
     display: none;
   }
 }
+
+
+/* Live Telemetry HUD & Model Manager (Feature 5) */
+.telemetry-hud {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 5px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-elevated);
+  font-size: 12px;
+  font-family: var(--mono);
+  color: var(--text-muted);
+  flex-wrap: wrap;
+}
+
+.hud-metric {
+  white-space: nowrap;
+}
+
+.hud-ctx {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 160px;
+  max-width: 300px;
+}
+
+.ctx-bar {
+  flex: 1;
+  height: 6px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.ctx-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.hud-cost {
+  margin-left: auto;
+  color: var(--green);
+  font-weight: 500;
+}
+
+.msg-telemetry {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+  font-size: 11px;
+  font-family: var(--mono);
+  color: var(--text-muted);
+}
+
+.settings-subsection {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.settings-subsection h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+
+.custom-endpoints-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.custom-ep-row,
+.mgr-model-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.custom-ep-add-row,
+.mgr-pull-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.custom-ep-add-row input,
+.mgr-pull-row input {
+  flex: 1;
+  min-width: 120px;
+  padding: 6px 8px;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.model-mgr-modal {
+  width: min(640px, 94vw);
+  max-height: 84vh;
+  overflow-y: auto;
+}
+
+.mgr-section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.mgr-head-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.mgr-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}

@@ -77,6 +77,7 @@
           <label class="sr-only" for="model-select">Model</label>
           <select id="model-select" aria-label="Model"></select>
           <button id="refresh-models-btn" class="btn icon" type="button" title="Refresh models">↻</button>
+          <button id="open-model-mgr-btn" class="btn small-btn" type="button" title="Load/Unload LM Studio models &amp; manage Ollama">Models…</button>
         </div>
 
         <div id="orchestration-controls" class="model-controls hidden">
@@ -113,6 +114,16 @@
 
       <div id="status-line" class="status-line muted" aria-live="polite"></div>
       <div id="chat-log" aria-live="polite"></div>
+
+      <div id="telemetry-hud" class="telemetry-hud" aria-label="Live telemetry">
+        <span class="hud-metric" id="hud-tps">-- tok/s</span>
+        <span class="hud-metric" id="hud-ttft">TTFT --</span>
+        <div class="hud-ctx" title="Estimated context window usage">
+          <span class="hud-ctx-label" id="hud-ctx-text">0 / 32k (0%)</span>
+          <div class="ctx-bar"><div id="hud-ctx-fill" class="ctx-bar-fill" style="width: 0%"></div></div>
+        </div>
+        <span class="hud-cost" id="hud-cost">Local $0.00</span>
+      </div>
 
       <div class="composer-wrap">
         <div id="at-file-menu" class="at-file-menu hidden" role="listbox" aria-label="Workspace files"></div>
@@ -188,10 +199,75 @@
       <label class="check-field"><input id="setting-local-only-lock" type="checkbox" /> Local-Only Lock</label>
       <label class="check-field"><input id="setting-tool-approval" type="checkbox" /> Require approval before shell, file write, or write-capable MCP tools</label>
       <label class="check-field"><input id="setting-lightweight" type="checkbox" /> Use <code>.lightweight()</code> preset for local models</label>
+
+      <div class="settings-subsection">
+        <h3>Custom OpenAI-Compatible Endpoints</h3>
+        <p class="muted small">Add llama.cpp, vLLM, or LAN OpenAI-compatible servers.</p>
+        <div id="custom-endpoints-list" class="custom-endpoints-list"></div>
+        <div class="custom-ep-add-row">
+          <input id="custom-ep-name" type="text" placeholder="Name (e.g. llama.cpp)" autocomplete="off" />
+          <input id="custom-ep-url" type="text" placeholder="http://localhost:8080/v1" autocomplete="off" />
+          <input id="custom-ep-key" type="password" placeholder="API key (optional)" autocomplete="off" />
+          <button id="add-custom-ep-btn" class="btn small-btn" type="button">+ Add</button>
+        </div>
+      </div>
+
+      <div class="settings-subsection">
+        <h3>LiteRT Local Models</h3>
+        <label class="field"><span>LiteRT Backend</span>
+          <select id="setting-litert-backend">
+            <option value="gpu">GPU</option>
+            <option value="cpu">CPU</option>
+            <option value="npu">NPU</option>
+          </select>
+        </label>
+        <label class="field"><span>LiteRT Model Paths (one <code>.task</code> / <code>.litertlm</code> path per line)</span>
+          <textarea id="setting-litert-paths" rows="2" placeholder="D:\models\gemma.task"></textarea>
+        </label>
+      </div>
+
       <p id="settings-error" class="error-text" role="alert"></p>
       <div class="modal-actions">
         <button id="settings-cancel-btn" class="btn" type="button">Cancel</button>
         <button id="settings-save-btn" class="btn primary" type="button">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Local Model Manager (LM Studio & Ollama) -->
+  <div id="model-manager-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="model-mgr-title">
+    <div class="modal model-mgr-modal">
+      <div class="diff-modal-head">
+        <h2 id="model-mgr-title">Local Model Manager</h2>
+        <button id="model-mgr-close-btn" class="btn small-btn" type="button">Close</button>
+      </div>
+
+      <div class="mgr-section">
+        <div class="section-head">
+          <h3>LM Studio (<code>lms</code>)</h3>
+          <div class="mgr-head-actions">
+            <button id="mgr-lms-start-btn" class="btn small-btn" type="button">Start Server</button>
+            <button id="mgr-lms-unload-all-btn" class="btn small-btn" type="button">Unload All</button>
+            <button id="mgr-lms-refresh-btn" class="btn small-btn" type="button">↻ Refresh</button>
+          </div>
+        </div>
+        <p id="mgr-lms-status" class="muted small"></p>
+        <div id="mgr-lms-list" class="mgr-model-list"></div>
+      </div>
+
+      <div class="mgr-section">
+        <div class="section-head">
+          <h3>Ollama</h3>
+          <div class="mgr-head-actions">
+            <button id="mgr-ollama-start-btn" class="btn small-btn" type="button">Start Ollama</button>
+          </div>
+        </div>
+        <p id="mgr-ollama-status" class="muted small"></p>
+        <div class="mgr-pull-row">
+          <input id="mgr-ollama-pull-input" type="text" placeholder="Pull model (e.g. llama3.2:latest, qwen2.5-coder:7b)" autocomplete="off" />
+          <button id="mgr-ollama-pull-btn" class="btn primary small-btn" type="button">Pull Model</button>
+        </div>
+        <p id="mgr-ollama-pull-status" class="muted small"></p>
       </div>
     </div>
   </div>

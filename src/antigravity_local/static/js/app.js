@@ -6,7 +6,9 @@ import {
   fetchGitDiff,
   fetchGitStatus,
   fetchLmStudioStatus,
+  fetchLmsModels,
   fetchModels,
+  fetchOllamaStatus,
   fetchOrchestrationPresets,
   fetchRecentWorkspaces,
   fetchSession,
@@ -15,6 +17,8 @@ import {
   fetchWorkspaceCapabilities,
   fetchWorkspaceFiles,
   getSessionExportUrl,
+  loadLmsModel,
+  pullOllamaModel,
   renameSession,
   respondToPlanApproval,
   respondToRoleRecovery,
@@ -22,9 +26,11 @@ import {
   revertGitFile,
   saveOrchestrationPreset,
   startLmStudio,
+  startOllama,
   stopChat,
   streamChat,
   truncateSession,
+  unloadLmsModel,
   updateSettings,
   validateOrchestration,
   validateWorkspace,
@@ -98,6 +104,7 @@ const state = {
   fbParentPath: null,
   gitStatus: { is_git_repo: false, branch: null, files: [] },
   activeDiffPath: null,
+  draftCustomEndpoints: [],
 };
 
 const els = {
@@ -132,6 +139,7 @@ const els = {
   singleControls: document.getElementById("single-model-controls"),
   modelSelect: document.getElementById("model-select"),
   refreshModelsBtn: document.getElementById("refresh-models-btn"),
+  openModelMgrBtn: document.getElementById("open-model-mgr-btn"),
   orchControls: document.getElementById("orchestration-controls"),
   presetSelect: document.getElementById("preset-select"),
   editRolesBtn: document.getElementById("edit-roles-btn"),
@@ -143,6 +151,11 @@ const els = {
 
   statusLine: document.getElementById("status-line"),
   chatLog: document.getElementById("chat-log"),
+  hudTps: document.getElementById("hud-tps"),
+  hudTtft: document.getElementById("hud-ttft"),
+  hudCtxText: document.getElementById("hud-ctx-text"),
+  hudCtxFill: document.getElementById("hud-ctx-fill"),
+  hudCost: document.getElementById("hud-cost"),
   composer: document.getElementById("composer"),
   atFileMenu: document.getElementById("at-file-menu"),
   attachmentBar: document.getElementById("attachment-bar"),
@@ -192,9 +205,29 @@ const els = {
   settingLock: document.getElementById("setting-local-only-lock"),
   settingToolApproval: document.getElementById("setting-tool-approval"),
   settingLightweight: document.getElementById("setting-lightweight"),
+  customEndpointsList: document.getElementById("custom-endpoints-list"),
+  customEpName: document.getElementById("custom-ep-name"),
+  customEpUrl: document.getElementById("custom-ep-url"),
+  customEpKey: document.getElementById("custom-ep-key"),
+  addCustomEpBtn: document.getElementById("add-custom-ep-btn"),
+  settingLitertBackend: document.getElementById("setting-litert-backend"),
+  settingLitertPaths: document.getElementById("setting-litert-paths"),
   settingsError: document.getElementById("settings-error"),
   settingsCancelBtn: document.getElementById("settings-cancel-btn"),
   settingsSaveBtn: document.getElementById("settings-save-btn"),
+
+  modelMgrModal: document.getElementById("model-manager-modal"),
+  modelMgrCloseBtn: document.getElementById("model-mgr-close-btn"),
+  mgrLmsStartBtn: document.getElementById("mgr-lms-start-btn"),
+  mgrLmsUnloadAllBtn: document.getElementById("mgr-lms-unload-all-btn"),
+  mgrLmsRefreshBtn: document.getElementById("mgr-lms-refresh-btn"),
+  mgrLmsStatus: document.getElementById("mgr-lms-status"),
+  mgrLmsList: document.getElementById("mgr-lms-list"),
+  mgrOllamaStartBtn: document.getElementById("mgr-ollama-start-btn"),
+  mgrOllamaStatus: document.getElementById("mgr-ollama-status"),
+  mgrOllamaPullInput: document.getElementById("mgr-ollama-pull-input"),
+  mgrOllamaPullBtn: document.getElementById("mgr-ollama-pull-btn"),
+  mgrOllamaPullStatus: document.getElementById("mgr-ollama-pull-status"),
 };
 
 function setStatus(text) {
@@ -245,13 +278,15 @@ function renderModelSelect() {
   const labels = {
     lmstudio: "Local: LM Studio",
     ollama: "Local: Ollama",
+    litert: "Local: LiteRT",
     gemini: "Cloud: Gemini API",
     agy: "Google (agy CLI)",
   };
 
   for (const [provider, items] of groups.entries()) {
     const groupEl = document.createElement("optgroup");
-    groupEl.label = labels[provider] || provider;
+    const customLabel = items[0]?.provider_label;
+    groupEl.label = labels[provider] || customLabel || provider;
     for (const m of items) {
       const opt = document.createElement("option");
       opt.value = modelKey(m);
@@ -965,11 +1000,50 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
   setStreamingUI(true);
   setStatus("Streaming response…");
 
+  const streamStartMs = performance.now();
+  let firstTokenMs = null;
+  let approxChars = 0;
+
+  function updateLiveHud() {
+    if (!els.hudTps) return;
+    const elapsedSec = Math.max((performance.now() - (firstTokenMs || streamStartMs)) / 1000, 0.05);
+    const estTokens = Math.max(1, Math.round(approxChars / 4));
+    els.hudTps.textContent = `${(estTokens / elapsedSec).toFixed(1)} tok/s`;
+    if (firstTokenMs !== null) {
+      els.hudTtft.textContent = `TTFT ${Math.round(firstTokenMs - streamStartMs)} ms`;
+    }
+  }
+
+  function applyFinalTelemetry(data) {
+    if (!data || !els.hudTps) return;
+    els.hudTps.textContent = `${data.tokens_per_sec ?? 0} tok/s`;
+    els.hudTtft.textContent =
+      data.ttft_ms !== null && data.ttft_ms !== undefined ? `TTFT ${data.ttft_ms} ms` : "TTFT --";
+    const ctxWin = data.context_window || 32768;
+    const ctxLabel = ctxWin >= 1000000 ? `${(ctxWin / 1000000).toFixed(1)}M` : `${Math.round(ctxWin / 1024)}k`;
+    const pct = Math.min(100, Math.max(0, Number(data.context_used_pct || 0)));
+    els.hudCtxText.textContent = `${data.total_tokens || 0} / ${ctxLabel} (${pct}%)`;
+    els.hudCtxFill.style.width = `${pct}%`;
+    if (data.is_local) {
+      const saved = data.cloud_equivalent_cost_usd
+        ? ` (saved ~$${Number(data.cloud_equivalent_cost_usd).toFixed(4)})`
+        : "";
+      els.hudCost.textContent = `Local $0.00${saved}`;
+    } else {
+      els.hudCost.textContent = `Cloud ~$${Number(data.estimated_cost_usd || 0).toFixed(4)}`;
+    }
+  }
+
   try {
     await streamChat(
       payload,
       {
-        onThought: (chunk) => assistant.appendThought(chunk),
+        onThought: (chunk) => {
+          if (firstTokenMs === null) firstTokenMs = performance.now();
+          approxChars += chunk.length;
+          updateLiveHud();
+          assistant.appendThought(chunk);
+        },
         onToolStart: (data) => {
           assistant.addToolStart(data);
           setStatus(`Running tool: ${data.name}…`);
@@ -1064,7 +1138,16 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
               : `Recovering ${data.role} (${data.action})…`
           );
         },
-        onToken: (chunk) => assistant.appendToken(chunk),
+        onToken: (chunk) => {
+          if (firstTokenMs === null) firstTokenMs = performance.now();
+          approxChars += chunk.length;
+          updateLiveHud();
+          assistant.appendToken(chunk);
+        },
+        onTelemetry: (data) => {
+          applyFinalTelemetry(data);
+          assistant.setTelemetry(data);
+        },
         onSession: (info) => {
           localStorage.setItem("agl_active_session", info.session_id);
           if (userCard && info.user_message_id) {
@@ -1135,6 +1218,32 @@ async function handleStop() {
   await stopChat(state.sessionId);
 }
 
+function renderCustomEndpointsList() {
+  if (!els.customEndpointsList) return;
+  els.customEndpointsList.innerHTML = "";
+  if (!state.draftCustomEndpoints.length) {
+    els.customEndpointsList.innerHTML = `<p class="muted small">No custom endpoints configured.</p>`;
+    return;
+  }
+  state.draftCustomEndpoints.forEach((ep, idx) => {
+    const row = document.createElement("div");
+    row.className = "custom-ep-row";
+    const info = document.createElement("span");
+    info.className = "custom-ep-info";
+    info.textContent = `${ep.name} — ${ep.base_url}${ep.api_key ? " (key set)" : ""}`;
+    const rmBtn = document.createElement("button");
+    rmBtn.type = "button";
+    rmBtn.className = "btn small-btn danger";
+    rmBtn.textContent = "Remove";
+    rmBtn.addEventListener("click", () => {
+      state.draftCustomEndpoints.splice(idx, 1);
+      renderCustomEndpointsList();
+    });
+    row.append(info, rmBtn);
+    els.customEndpointsList.appendChild(row);
+  });
+}
+
 function openSettingsModal() {
   if (!state.settings) return;
   els.settingsError.textContent = "";
@@ -1146,11 +1255,23 @@ function openSettingsModal() {
   els.settingLock.checked = state.settings.local_only_lock;
   els.settingToolApproval.checked = Boolean(state.settings.require_tool_approval);
   els.settingLightweight.checked = state.settings.use_lightweight_preset;
+  state.draftCustomEndpoints = (state.settings.custom_endpoints || []).map((ep) => ({ ...ep }));
+  renderCustomEndpointsList();
+  if (els.settingLitertBackend) {
+    els.settingLitertBackend.value = state.settings.litert_backend || "gpu";
+  }
+  if (els.settingLitertPaths) {
+    els.settingLitertPaths.value = (state.settings.litert_model_paths || []).join("\n");
+  }
   els.settingsModal.classList.remove("hidden");
 }
 
 async function saveSettingsModal() {
   els.settingsError.textContent = "";
+  const litertPaths = (els.settingLitertPaths?.value || "")
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
   const updated = {
     lmstudio_url: els.settingLmstudio.value.trim(),
     ollama_url: els.settingOllama.value.trim(),
@@ -1160,6 +1281,9 @@ async function saveSettingsModal() {
     local_only_lock: els.settingLock.checked,
     require_tool_approval: els.settingToolApproval.checked,
     use_lightweight_preset: els.settingLightweight.checked,
+    custom_endpoints: state.draftCustomEndpoints,
+    litert_backend: els.settingLitertBackend?.value || "gpu",
+    litert_model_paths: litertPaths,
   };
   try {
     state.settings = await updateSettings(updated);
@@ -1170,6 +1294,66 @@ async function saveSettingsModal() {
   } catch (err) {
     els.settingsError.textContent = err.message;
   }
+}
+
+async function refreshModelManagerModal() {
+  if (!els.modelMgrModal) return;
+  els.mgrLmsStatus.textContent = "Checking LM Studio…";
+  els.mgrOllamaStatus.textContent = "Checking Ollama…";
+  try {
+    const [lmsStatus, lmsModels, ollamaStatus] = await Promise.all([
+      fetchLmStudioStatus(),
+      fetchLmsModels(),
+      fetchOllamaStatus(),
+    ]);
+    els.mgrLmsStatus.textContent = lmsStatus.online
+      ? `Online at ${lmsStatus.url}`
+      : `Offline (${lmsStatus.url})`;
+    els.mgrLmsList.innerHTML = "";
+    if (!lmsModels.available) {
+      els.mgrLmsList.innerHTML = `<p class="muted small">${lmsModels.error || "lms CLI not found"}</p>`;
+    } else if (!lmsModels.models.length) {
+      els.mgrLmsList.innerHTML = `<p class="muted small">${lmsModels.error || "No LM Studio models found."}</p>`;
+    } else {
+      for (const m of lmsModels.models) {
+        const row = document.createElement("div");
+        row.className = "mgr-model-row";
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "mgr-model-name";
+        nameSpan.textContent = `${m.display_name}${m.loaded ? " [Loaded]" : ""}`;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = m.loaded ? "btn small-btn" : "btn primary small-btn";
+        btn.textContent = m.loaded ? "Unload" : "Load";
+        btn.addEventListener("click", async () => {
+          btn.disabled = true;
+          els.mgrLmsStatus.textContent = `${m.loaded ? "Unloading" : "Loading"} ${m.id}…`;
+          try {
+            const res = m.loaded ? await unloadLmsModel(m.id) : await loadLmsModel(m.id);
+            els.mgrLmsStatus.textContent = res.message || "Done.";
+            await Promise.all([refreshModelManagerModal(), refreshModels(true)]);
+          } catch (err) {
+            els.mgrLmsStatus.textContent = err.message;
+            btn.disabled = false;
+          }
+        });
+        row.append(nameSpan, btn);
+        els.mgrLmsList.appendChild(row);
+      }
+    }
+    els.mgrOllamaStatus.textContent = ollamaStatus.online
+      ? `Online at ${ollamaStatus.url}`
+      : `Offline (${ollamaStatus.url})`;
+  } catch (err) {
+    els.mgrLmsStatus.textContent = err.message;
+  }
+}
+
+function openModelManagerModal() {
+  if (!els.modelMgrModal) return;
+  els.mgrOllamaPullStatus.textContent = "";
+  els.modelMgrModal.classList.remove("hidden");
+  refreshModelManagerModal();
 }
 
 function renderCapabilities() {
@@ -2015,6 +2199,67 @@ async function init() {
     els.settingsModal.classList.add("hidden");
   });
   els.settingsSaveBtn.addEventListener("click", saveSettingsModal);
+
+  els.addCustomEpBtn?.addEventListener("click", () => {
+    const name = els.customEpName.value.trim();
+    const base_url = els.customEpUrl.value.trim();
+    const api_key = els.customEpKey.value.trim() || null;
+    if (!name || !base_url) {
+      els.settingsError.textContent = "Custom endpoint requires both Name and Base URL.";
+      return;
+    }
+    state.draftCustomEndpoints.push({
+      id: Math.random().toString(16).slice(2, 10),
+      name,
+      base_url,
+      api_key,
+      enabled: true,
+    });
+    els.customEpName.value = "";
+    els.customEpUrl.value = "";
+    els.customEpKey.value = "";
+    renderCustomEndpointsList();
+  });
+
+  els.openModelMgrBtn?.addEventListener("click", openModelManagerModal);
+  els.modelMgrCloseBtn?.addEventListener("click", () => {
+    els.modelMgrModal.classList.add("hidden");
+  });
+  els.mgrLmsRefreshBtn?.addEventListener("click", refreshModelManagerModal);
+  els.mgrLmsStartBtn?.addEventListener("click", async () => {
+    els.mgrLmsStatus.textContent = "Starting LM Studio…";
+    const res = await startLmStudio();
+    els.mgrLmsStatus.textContent = res.message;
+    await Promise.all([refreshModelManagerModal(), refreshModels(true)]);
+  });
+  els.mgrLmsUnloadAllBtn?.addEventListener("click", async () => {
+    els.mgrLmsStatus.textContent = "Unloading all LM Studio models…";
+    const res = await unloadLmsModel(null);
+    els.mgrLmsStatus.textContent = res.message;
+    await Promise.all([refreshModelManagerModal(), refreshModels(true)]);
+  });
+  els.mgrOllamaStartBtn?.addEventListener("click", async () => {
+    els.mgrOllamaStatus.textContent = "Starting Ollama…";
+    const res = await startOllama();
+    els.mgrOllamaStatus.textContent = res.message;
+    await Promise.all([refreshModelManagerModal(), refreshModels(true)]);
+  });
+  els.mgrOllamaPullBtn?.addEventListener("click", async () => {
+    const modelName = els.mgrOllamaPullInput.value.trim();
+    if (!modelName) return;
+    els.mgrOllamaPullBtn.disabled = true;
+    els.mgrOllamaPullStatus.textContent = `Pulling ${modelName}… (this may take a while)`;
+    try {
+      const res = await pullOllamaModel(modelName);
+      els.mgrOllamaPullStatus.textContent = `Pulled ${res.model}: ${res.status}`;
+      els.mgrOllamaPullInput.value = "";
+      await refreshModels(true);
+    } catch (err) {
+      els.mgrOllamaPullStatus.textContent = err.message;
+    } finally {
+      els.mgrOllamaPullBtn.disabled = false;
+    }
+  });
 
   try {
     state.settings = await fetchSettings();

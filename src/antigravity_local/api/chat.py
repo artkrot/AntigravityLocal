@@ -277,6 +277,7 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
             token_chunks: list[str] = []
             tool_calls_by_id: dict[str, ToolCallRecord] = {}
             tool_call_order: list[str] = []
+            last_telemetry: dict[str, Any] | None = None
             async for item in agent_manager.stream_orchestration(
                 session_id=payload.session_id,
                 message=augmented_message,
@@ -295,6 +296,8 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
                     thought_chunks.append(data.get("text", ""))
                 elif ev == "token":
                     token_chunks.append(data.get("text", ""))
+                elif ev == "telemetry":
+                    last_telemetry = data if isinstance(data, dict) else None
                 elif ev in {"tool_start", "tool_approval_resolved", "tool_end"}:
                     _record_tool_event(ev, data, tool_calls_by_id, tool_call_order)
                 elif ev == "done" or (ev == "stopped" and (token_chunks or tool_call_order)):
@@ -305,6 +308,7 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
                         tool_calls=[tool_calls_by_id[cid] for cid in tool_call_order],
                         model=orch_model_label,
                         provider="orchestration",
+                        telemetry=last_telemetry,
                     )
                     saved = append_message(
                         payload.session_id,
@@ -368,6 +372,7 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
         token_chunks: list[str] = []
         tool_calls_by_id: dict[str, ToolCallRecord] = {}
         tool_call_order: list[str] = []
+        last_telemetry: dict[str, Any] | None = None
         async for item in agent_manager.stream_chat(
             session_id=payload.session_id,
             message=augmented_message,
@@ -389,6 +394,8 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
                 thought_chunks.append(data.get("text", ""))
             elif ev == "token":
                 token_chunks.append(data.get("text", ""))
+            elif ev == "telemetry":
+                last_telemetry = data if isinstance(data, dict) else None
             elif ev in {"tool_start", "tool_approval_resolved", "tool_end"}:
                 _record_tool_event(ev, data, tool_calls_by_id, tool_call_order)
             elif ev == "done" or (ev == "stopped" and (token_chunks or tool_call_order)):
@@ -399,6 +406,7 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
                     tool_calls=[tool_calls_by_id[cid] for cid in tool_call_order],
                     model=target_model,
                     provider=target_provider,
+                    telemetry=last_telemetry,
                 )
                 saved = append_message(
                     payload.session_id,

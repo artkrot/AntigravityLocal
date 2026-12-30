@@ -60,6 +60,7 @@ class ChatMessage(BaseModel):
     attachments: list[dict[str, Any]] = Field(default_factory=list)
     model: str | None = Field(default=None)
     provider: str | None = Field(default=None)
+    telemetry: dict[str, Any] | None = Field(default=None)
     created_at: str = Field(default_factory=_utc_now_iso)
 
 
