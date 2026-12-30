@@ -18,8 +18,8 @@ from antigravity_local.services.session_store import (
     export_session_markdown,
     get_session,
     list_sessions,
-    rename_session,
     truncate_messages,
+    update_session_params,
     validate_session_id,
 )
 
@@ -36,10 +36,13 @@ class CreateSessionRequest(BaseModel):
     provider: str | None = Field(default=None)
 
 
-class RenameSessionRequest(BaseModel):
-    """Request body for renaming a session."""
+class UpdateSessionRequest(BaseModel):
+    """Request body for updating a session's title and/or generation parameters."""
 
-    title: str = Field(min_length=1)
+    title: str | None = Field(default=None)
+    system_prompt: str | None = Field(default=None)
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    max_tokens: int | None = Field(default=None, ge=1, le=1_000_000)
 
 
 class TruncateSessionRequest(BaseModel):
@@ -105,12 +108,19 @@ async def api_get_session(session_id: str) -> SessionRecord:
 @router.patch("/{session_id}", response_model=SessionRecord)
 async def api_rename_session(
     session_id: str,
-    payload: RenameSessionRequest,
+    payload: UpdateSessionRequest,
 ) -> SessionRecord:
-    """Rename a saved session."""
+    """Rename a saved session or update its generation parameters."""
     safe_id = _validate_id_or_400(session_id)
     try:
-        updated = rename_session(safe_id, payload.title)
+        updated = update_session_params(
+            safe_id,
+            title=payload.title,
+            system_prompt=payload.system_prompt,
+            temperature=payload.temperature,
+            max_tokens=payload.max_tokens,
+            fields_set=set(payload.model_fields_set),
+        )
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

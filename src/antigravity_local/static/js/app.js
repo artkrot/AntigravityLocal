@@ -2,6 +2,7 @@ import {
   branchSession,
   browseWorkspace,
   deleteOrchestrationPreset,
+  deletePromptTemplate,
   deleteSession,
   fetchGitDiff,
   fetchGitStatus,
@@ -10,6 +11,7 @@ import {
   fetchModels,
   fetchOllamaStatus,
   fetchOrchestrationPresets,
+  fetchPromptTemplates,
   fetchRecentWorkspaces,
   fetchSession,
   fetchSessions,
@@ -25,12 +27,14 @@ import {
   respondToToolApproval,
   revertGitFile,
   saveOrchestrationPreset,
+  savePromptTemplate,
   startLmStudio,
   startOllama,
   stopChat,
   streamChat,
   truncateSession,
   unloadLmsModel,
+  updateSessionParams,
   updateSettings,
   validateOrchestration,
   validateWorkspace,
@@ -105,6 +109,12 @@ const state = {
   gitStatus: { is_git_repo: false, branch: null, files: [] },
   activeDiffPath: null,
   draftCustomEndpoints: [],
+  sessionParams: { system_prompt: null, temperature: null, max_tokens: null },
+  promptTemplates: [],
+  slashMenuItems: [],
+  slashMenuIndex: 0,
+  quickModels: [],
+  quickModelIndex: 0,
 };
 
 const els = {
@@ -148,6 +158,17 @@ const els = {
   privacyBadge: document.getElementById("privacy-badge"),
   localOnlyLock: document.getElementById("local-only-lock"),
   toolApprovalToggle: document.getElementById("tool-approval-toggle"),
+  sessionParamsBtn: document.getElementById("session-params-btn"),
+  openTemplatesBtn: document.getElementById("open-templates-btn"),
+  themeToggleBtn: document.getElementById("theme-toggle-btn"),
+  sessionParamsPanel: document.getElementById("session-params-panel"),
+  sessionSystemPrompt: document.getElementById("session-system-prompt"),
+  sessionTemperature: document.getElementById("session-temperature"),
+  sessionTempReadout: document.getElementById("session-temp-readout"),
+  sessionTempResetBtn: document.getElementById("session-temp-reset-btn"),
+  sessionMaxTokens: document.getElementById("session-max-tokens"),
+  sessionParamsStatus: document.getElementById("session-params-status"),
+  saveSessionParamsBtn: document.getElementById("save-session-params-btn"),
 
   statusLine: document.getElementById("status-line"),
   chatLog: document.getElementById("chat-log"),
@@ -157,6 +178,7 @@ const els = {
   hudCtxFill: document.getElementById("hud-ctx-fill"),
   hudCost: document.getElementById("hud-cost"),
   composer: document.getElementById("composer"),
+  slashCmdMenu: document.getElementById("slash-cmd-menu"),
   atFileMenu: document.getElementById("at-file-menu"),
   attachmentBar: document.getElementById("attachment-bar"),
   fileUploadInput: document.getElementById("file-upload-input"),
@@ -228,6 +250,21 @@ const els = {
   mgrOllamaPullInput: document.getElementById("mgr-ollama-pull-input"),
   mgrOllamaPullBtn: document.getElementById("mgr-ollama-pull-btn"),
   mgrOllamaPullStatus: document.getElementById("mgr-ollama-pull-status"),
+
+  quickModelModal: document.getElementById("quick-model-modal"),
+  quickModelSearch: document.getElementById("quick-model-search"),
+  quickModelList: document.getElementById("quick-model-list"),
+  quickModelCloseBtn: document.getElementById("quick-model-close-btn"),
+
+  templatesModal: document.getElementById("templates-modal"),
+  templatesCloseBtn: document.getElementById("templates-close-btn"),
+  templatesList: document.getElementById("templates-list"),
+  tplName: document.getElementById("tpl-name"),
+  tplCommand: document.getElementById("tpl-command"),
+  tplDesc: document.getElementById("tpl-desc"),
+  tplContent: document.getElementById("tpl-content"),
+  tplError: document.getElementById("templates-error"),
+  tplSaveBtn: document.getElementById("tpl-save-btn"),
 };
 
 function setStatus(text) {
@@ -874,15 +911,40 @@ async function loadSession(sessionId) {
 
     renderSessionMessages();
     renderSessionList();
+    state.sessionParams = {
+      system_prompt: session.system_prompt || null,
+      temperature: session.temperature ?? null,
+      max_tokens: session.max_tokens ?? null,
+    };
+    syncSessionParamsUI();
     setStatus(`Loaded: ${session.title}`);
   } catch (err) {
     setStatus(err.message);
   }
 }
 
+function syncSessionParamsUI() {
+  if (!els.sessionSystemPrompt) return;
+  els.sessionSystemPrompt.value = state.sessionParams.system_prompt || "";
+  if (state.sessionParams.temperature !== null && state.sessionParams.temperature !== undefined) {
+    els.sessionTemperature.value = String(state.sessionParams.temperature);
+    els.sessionTempReadout.textContent = String(state.sessionParams.temperature);
+  } else {
+    els.sessionTemperature.value = "0.7";
+    els.sessionTempReadout.textContent = "Default";
+  }
+  els.sessionMaxTokens.value =
+    state.sessionParams.max_tokens !== null && state.sessionParams.max_tokens !== undefined
+      ? String(state.sessionParams.max_tokens)
+      : "";
+  if (els.sessionParamsStatus) els.sessionParamsStatus.textContent = "";
+}
+
 function startNewChat() {
   state.sessionId = newSessionId();
   state.messages = [];
+  state.sessionParams = { system_prompt: null, temperature: null, max_tokens: null };
+  syncSessionParamsUI();
   localStorage.removeItem("agl_active_session");
   renderEmptyState(els.chatLog);
   renderSessionList();
@@ -962,6 +1024,9 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
       save_user_message: saveUserMessage,
       require_tool_approval: Boolean(els.toolApprovalToggle.checked),
       attachments: apiAttachments,
+      system_prompt: state.sessionParams.system_prompt,
+      temperature: state.sessionParams.temperature,
+      max_tokens: state.sessionParams.max_tokens,
     };
   }
 
@@ -2149,9 +2214,35 @@ async function init() {
     state.settings = await updateSettings(next);
   });
 
+  els.promptInput.addEventListener("input", handleSlashCmdInput);
   els.composer.addEventListener("submit", handleSend);
   els.stopBtn.addEventListener("click", handleStop);
   els.promptInput.addEventListener("keydown", (e) => {
+    if (state.slashMenuItems.length && els.slashCmdMenu && !els.slashCmdMenu.classList.contains("hidden")) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        state.slashMenuIndex = (state.slashMenuIndex + 1) % state.slashMenuItems.length;
+        renderSlashMenu();
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        state.slashMenuIndex =
+          (state.slashMenuIndex - 1 + state.slashMenuItems.length) % state.slashMenuItems.length;
+        renderSlashMenu();
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        selectSlashTemplate(state.slashMenuItems[state.slashMenuIndex]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeSlashMenu();
+        return;
+      }
+    }
     if (state.atMenuFiles.length && !els.atFileMenu.classList.contains("hidden")) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -2279,12 +2370,312 @@ async function init() {
     checkLmStudioOnStartup(),
     refreshSessionList(),
     refreshOrchestrationPresets(),
+    refreshPromptTemplates(),
   ]);
+
+  const savedTheme = localStorage.getItem("antigravity_theme") || "dark";
+  applyTheme(savedTheme);
 
   const savedSessionId = localStorage.getItem("agl_active_session");
   if (savedSessionId && state.sessions.some((s) => s.id === savedSessionId)) {
     await loadSession(savedSessionId);
   }
 }
+
+function applyTheme(theme) {
+  const mode = theme === "light" ? "light" : "dark";
+  document.documentElement.dataset.theme = mode;
+  localStorage.setItem("antigravity_theme", mode);
+  if (els.themeToggleBtn) {
+    els.themeToggleBtn.textContent = mode === "light" ? "☾" : "☀";
+    els.themeToggleBtn.title = mode === "light" ? "Switch to Dark Theme" : "Switch to Light Theme";
+  }
+}
+
+async function refreshPromptTemplates() {
+  try {
+    const data = await fetchPromptTemplates();
+    state.promptTemplates = data.templates || [];
+    renderTemplatesModalList();
+  } catch {
+    // Non-fatal
+  }
+}
+
+function closeSlashMenu() {
+  state.slashMenuItems = [];
+  state.slashMenuIndex = 0;
+  els.slashCmdMenu?.classList.add("hidden");
+}
+
+function renderSlashMenu() {
+  if (!els.slashCmdMenu) return;
+  if (!state.slashMenuItems.length) {
+    closeSlashMenu();
+    return;
+  }
+  els.slashCmdMenu.innerHTML = "";
+  state.slashMenuItems.forEach((tpl, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `at-file-item${idx === state.slashMenuIndex ? " active" : ""}`;
+    btn.textContent = `/${tpl.command} — ${tpl.name}`;
+    btn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      selectSlashTemplate(tpl);
+    });
+    els.slashCmdMenu.appendChild(btn);
+  });
+  els.slashCmdMenu.classList.remove("hidden");
+}
+
+function handleSlashCmdInput() {
+  const val = els.promptInput.value;
+  if (!val.startsWith("/") || val.includes("\n") || val.includes(" ")) {
+    closeSlashMenu();
+    return;
+  }
+  const needle = val.slice(1).toLowerCase();
+  state.slashMenuItems = state.promptTemplates.filter(
+    (t) =>
+      t.command.toLowerCase().includes(needle) ||
+      t.name.toLowerCase().includes(needle)
+  );
+  state.slashMenuIndex = 0;
+  renderSlashMenu();
+}
+
+function selectSlashTemplate(tpl) {
+  if (!tpl) return;
+  els.promptInput.value = tpl.content;
+  closeSlashMenu();
+  els.promptInput.focus();
+}
+
+function renderTemplatesModalList() {
+  if (!els.templatesList) return;
+  els.templatesList.innerHTML = "";
+  for (const tpl of state.promptTemplates) {
+    const row = document.createElement("div");
+    row.className = "mgr-model-row";
+    const info = document.createElement("div");
+    const cmdStrong = document.createElement("strong");
+    cmdStrong.textContent = `/${tpl.command}`;
+    const nameText = document.createTextNode(` — ${tpl.name} `);
+    const descSpan = document.createElement("span");
+    descSpan.className = "muted small";
+    descSpan.textContent = tpl.description || "";
+    info.append(cmdStrong, nameText, descSpan);
+    const actions = document.createElement("div");
+    actions.className = "mgr-head-actions";
+    const useBtn = document.createElement("button");
+    useBtn.type = "button";
+    useBtn.className = "btn small-btn";
+    useBtn.textContent = "Insert";
+    useBtn.addEventListener("click", () => {
+      selectSlashTemplate(tpl);
+      els.templatesModal.classList.add("hidden");
+    });
+    actions.appendChild(useBtn);
+    if (!tpl.builtin) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn small-btn danger";
+      delBtn.textContent = "Delete";
+      delBtn.addEventListener("click", async () => {
+        await deletePromptTemplate(tpl.id);
+        await refreshPromptTemplates();
+      });
+      actions.appendChild(delBtn);
+    }
+    row.append(info, actions);
+    els.templatesList.appendChild(row);
+  }
+}
+
+function openQuickModelSwitcher() {
+  if (!els.quickModelModal) return;
+  els.quickModelSearch.value = "";
+  state.quickModelIndex = 0;
+  renderQuickModelList("");
+  els.quickModelModal.classList.remove("hidden");
+  els.quickModelSearch.focus();
+}
+
+function renderQuickModelList(query) {
+  if (!els.quickModelList) return;
+  const needle = (query || "").trim().toLowerCase();
+  state.quickModels = state.models.filter((m) => {
+    if (!needle) return true;
+    return (
+      (m.display_name || "").toLowerCase().includes(needle) ||
+      (m.id || "").toLowerCase().includes(needle) ||
+      (m.provider || "").toLowerCase().includes(needle)
+    );
+  });
+  els.quickModelList.innerHTML = "";
+  if (!state.quickModels.length) {
+    els.quickModelList.innerHTML = `<p class="muted small">No matching models.</p>`;
+    return;
+  }
+  if (state.quickModelIndex >= state.quickModels.length) state.quickModelIndex = 0;
+  state.quickModels.forEach((m, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `quick-model-item${idx === state.quickModelIndex ? " active" : ""}`;
+    const leftSpan = document.createElement("span");
+    leftSpan.textContent = m.display_name || m.id;
+    const rightSpan = document.createElement("span");
+    rightSpan.className = "muted small";
+    rightSpan.textContent = m.provider_label || m.provider;
+    btn.append(leftSpan, rightSpan);
+    btn.addEventListener("click", () => selectQuickModel(m));
+    els.quickModelList.appendChild(btn);
+  });
+}
+
+function selectQuickModel(model) {
+  if (!model) return;
+  els.modelSelect.value = modelKey(model);
+  syncSingleModePrivacyBadge();
+  els.quickModelModal.classList.add("hidden");
+  setStatus(`Switched model to ${model.provider}:${model.id}`);
+}
+
+// Feature 6 event listeners
+els.themeToggleBtn?.addEventListener("click", () => {
+  const cur = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+  applyTheme(cur === "light" ? "dark" : "light");
+});
+
+els.sessionParamsBtn?.addEventListener("click", () => {
+  els.sessionParamsPanel?.classList.toggle("hidden");
+});
+
+els.sessionTemperature?.addEventListener("input", () => {
+  const val = Number(els.sessionTemperature.value);
+  state.sessionParams.temperature = val;
+  if (els.sessionTempReadout) els.sessionTempReadout.textContent = String(val);
+});
+
+els.sessionTempResetBtn?.addEventListener("click", () => {
+  state.sessionParams.temperature = null;
+  if (els.sessionTemperature) els.sessionTemperature.value = "0.7";
+  if (els.sessionTempReadout) els.sessionTempReadout.textContent = "Default";
+});
+
+els.saveSessionParamsBtn?.addEventListener("click", async () => {
+  const sys = els.sessionSystemPrompt?.value.trim() || null;
+  const maxRaw = els.sessionMaxTokens?.value.trim();
+  const maxTok = maxRaw ? Number(maxRaw) : null;
+  state.sessionParams.system_prompt = sys;
+  state.sessionParams.max_tokens = maxTok && maxTok > 0 ? maxTok : null;
+  if (els.sessionParamsStatus) els.sessionParamsStatus.textContent = "Applied";
+  if (state.sessions.some((s) => s.id === state.sessionId)) {
+    try {
+      await updateSessionParams(state.sessionId, state.sessionParams);
+    } catch (err) {
+      if (els.sessionParamsStatus) els.sessionParamsStatus.textContent = err.message;
+    }
+  }
+});
+
+els.openTemplatesBtn?.addEventListener("click", () => {
+  if (els.tplError) els.tplError.textContent = "";
+  renderTemplatesModalList();
+  els.templatesModal?.classList.remove("hidden");
+});
+
+els.templatesCloseBtn?.addEventListener("click", () => {
+  els.templatesModal?.classList.add("hidden");
+});
+
+els.tplSaveBtn?.addEventListener("click", async () => {
+  els.tplError.textContent = "";
+  try {
+    await savePromptTemplate({
+      name: els.tplName.value.trim(),
+      command: els.tplCommand.value.trim(),
+      description: els.tplDesc.value.trim(),
+      content: els.tplContent.value,
+    });
+    els.tplName.value = "";
+    els.tplCommand.value = "";
+    els.tplDesc.value = "";
+    els.tplContent.value = "";
+    await refreshPromptTemplates();
+  } catch (err) {
+    els.tplError.textContent = err.message;
+  }
+});
+
+els.quickModelCloseBtn?.addEventListener("click", () => {
+  els.quickModelModal?.classList.add("hidden");
+});
+
+els.quickModelSearch?.addEventListener("input", () => {
+  state.quickModelIndex = 0;
+  renderQuickModelList(els.quickModelSearch.value);
+});
+
+els.quickModelSearch?.addEventListener("keydown", (e) => {
+  if (!state.quickModels.length) return;
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    state.quickModelIndex = (state.quickModelIndex + 1) % state.quickModels.length;
+    renderQuickModelList(els.quickModelSearch.value);
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    state.quickModelIndex =
+      (state.quickModelIndex - 1 + state.quickModels.length) % state.quickModels.length;
+    renderQuickModelList(els.quickModelSearch.value);
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    selectQuickModel(state.quickModels[state.quickModelIndex]);
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    openQuickModelSwitcher();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "n") {
+    e.preventDefault();
+    if (!state.isStreaming) startNewChat();
+    return;
+  }
+  if (e.key === "Escape") {
+    const modals = [
+      els.quickModelModal,
+      els.templatesModal,
+      els.modelMgrModal,
+      els.settingsModal,
+      els.orchModal,
+      els.helpModal,
+      els.fbModal,
+      els.diffModal,
+    ];
+    let closedAny = false;
+    for (const m of modals) {
+      if (m && !m.classList.contains("hidden")) {
+        m.classList.add("hidden");
+        closedAny = true;
+      }
+    }
+    if (els.slashCmdMenu && !els.slashCmdMenu.classList.contains("hidden")) {
+      closeSlashMenu();
+      closedAny = true;
+    }
+    if (els.atFileMenu && !els.atFileMenu.classList.contains("hidden")) {
+      closeAtMenu();
+      closedAny = true;
+    }
+    if (!closedAny && state.isStreaming) {
+      handleStop();
+    }
+  }
+});
 
 init();

@@ -1597,3 +1597,219 @@ select:focus, input:focus, textarea:focus {
   gap: 6px;
   margin-top: 6px;
 }
+
+
+/* Feature 6: Light Theme, Enhanced Markdown, Session Params, Quick Switcher & Shortcuts */
+:root[data-theme="light"] {
+  --bg: #f6f8fa;
+  --bg-elevated: #ffffff;
+  --bg-input: #f0f3f6;
+  --border: #d0d7de;
+  --text: #1f2328;
+  --text-muted: #59636e;
+  --accent: #0969da;
+  --accent-hover: #0550ae;
+  --danger: #cf222e;
+  --danger-hover: #a40e26;
+  --green: #1a7f37;
+  --green-bg: rgba(26, 127, 55, 0.12);
+  --hybrid: #6639ba;
+  --hybrid-bg: rgba(102, 57, 186, 0.12);
+  --amber: #9a6700;
+  --amber-bg: rgba(154, 103, 0, 0.14);
+}
+
+:root[data-theme="light"] .msg-user {
+  background: #eef4ff;
+}
+
+.session-params-panel {
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+  padding: 10px 16px;
+}
+
+.params-grid {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr;
+  gap: 12px;
+}
+
+@media (max-width: 780px) {
+  .params-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.params-sys-field textarea,
+.tpl-form-grid input,
+.tpl-form-grid textarea,
+#quick-model-search {
+  width: 100%;
+  padding: 6px 8px;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--font);
+  font-size: 13px;
+}
+
+.params-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.temp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.temp-row input[type="range"] {
+  flex: 1;
+}
+
+.params-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.tpl-form-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quick-model-modal {
+  width: min(520px, 94vw);
+}
+
+.quick-model-list {
+  margin-top: 10px;
+  max-height: 300px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.quick-model-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  cursor: pointer;
+  font-size: 13px;
+  text-align: left;
+  color: var(--text);
+}
+
+.quick-model-item:hover,
+.quick-model-item.active {
+  border-color: var(--accent);
+  background: rgba(59, 130, 246, 0.14);
+}
+
+/* Enhanced Markdown */
+.msg-body blockquote {
+  margin: 8px 0;
+  padding: 6px 12px;
+  border-left: 3px solid var(--accent);
+  background: rgba(128, 128, 128, 0.08);
+  color: var(--text-muted);
+  border-radius: 0 6px 6px 0;
+}
+
+.msg-body ul,
+.msg-body ol {
+  margin: 6px 0;
+  padding-left: 22px;
+}
+
+.msg-body li.task-item {
+  list-style: none;
+  margin-left: -18px;
+}
+
+.msg-body hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 12px 0;
+}
+
+.msg-body a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.md-table-wrap {
+  overflow-x: auto;
+  margin: 8px 0;
+}
+
+.msg-body table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+
+.msg-body th,
+.msg-body td {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.msg-body th {
+  background: var(--bg-elevated);
+  font-weight: 600;
+}
+
+.code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.code-lang {
+  text-transform: uppercase;
+  font-family: var(--mono);
+}
+
+.tok-comment { color: #6a737d; font-style: italic; }
+.tok-string { color: #a5d6ff; }
+.tok-kw { color: #ff7b72; font-weight: 600; }
+.tok-num { color: #79c0ff; }
+.tok-key { color: #7ee787; }
+
+:root[data-theme="light"] .tok-comment { color: #6e7781; }
+:root[data-theme="light"] .tok-string { color: #0a3069; }
+:root[data-theme="light"] .tok-kw { color: #cf222e; }
+:root[data-theme="light"] .tok-num { color: #0550ae; }
+:root[data-theme="light"] .tok-key { color: #116329; }
+
+.shortcuts-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+.shortcuts-list kbd {
+  padding: 1px 5px;
+  font-family: var(--mono);
+  font-size: 11px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}

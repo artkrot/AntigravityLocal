@@ -940,6 +940,8 @@ class AgentManager:
         mcp_servers: list[Any] | None = None,
         hooks: list[Any] | None = None,
         system_instructions: str | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> LocalAgentConfig | LocalOpenAIAgentConfig:
         normalized = provider.strip().lower()
         shared_kwargs: dict[str, Any] = {}
@@ -953,11 +955,20 @@ class AgentManager:
             shared_kwargs["hooks"] = hooks
         if system_instructions and system_instructions.strip():
             shared_kwargs["system_instructions"] = system_instructions.strip()
+        if max_tokens is not None and max_tokens > 0:
+            shared_kwargs["budget_config"] = types.BudgetConfig(
+                max_output_tokens=max_tokens
+            )
+        env_overrides: dict[str, str] = {}
+        if temperature is not None:
+            env_overrides["ANTIGRAVITY_TEMPERATURE"] = str(temperature)
 
         if normalized == "gemini":
             api_key = resolve_gemini_api_key(settings)
             if not api_key:
                 raise ValueError("GEMINI_API_KEY is not configured in settings or environment.")
+            if env_overrides:
+                shared_kwargs["env"] = env_overrides
             return LocalAgentConfig(
                 model=model,
                 api_key=api_key,
@@ -965,6 +976,8 @@ class AgentManager:
             )
 
         if normalized == "litert":
+            if env_overrides:
+                shared_kwargs["env"] = env_overrides
             return LiteRTAgentConfig(
                 model_path=model,
                 backend=settings.litert_backend,
@@ -978,7 +991,9 @@ class AgentManager:
         if is_custom:
             custom_key = _resolve_custom_api_key(provider, settings)
             if custom_key:
-                shared_kwargs["env"] = {"OPENAI_API_KEY": custom_key}
+                env_overrides["OPENAI_API_KEY"] = custom_key
+        if env_overrides:
+            shared_kwargs["env"] = env_overrides
 
         config = LocalOpenAIAgentConfig(
             model=model,
@@ -1104,6 +1119,9 @@ class AgentManager:
         mcp_server_names: list[str] | None = None,
         require_tool_approval: bool | None = None,
         images: list[types.Image] | None = None,
+        system_prompt: str | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Run an Agent turn and yield structured SSE event dicts."""
         resolved_url = _resolve_base_url(provider, base_url, settings)
@@ -1129,6 +1147,8 @@ class AgentManager:
         try:
             if provider.strip().lower() == "agy":
                 prompt_text = prompt_for_telemetry
+                if system_prompt and system_prompt.strip():
+                    prompt_text = f"System instructions:\n{system_prompt.strip()}\n\n{prompt_text}"
                 if images:
                     prompt_text += f"\n\n[{len(images)} image attachment(s) omitted in agy CLI mode]"
                 async for chunk in self._stream_agy(prompt_text, model, workspace=workspace):
@@ -1138,6 +1158,7 @@ class AgentManager:
                         output_chunks.append(chunk)
                         yield {"event": "token", "data": {"text": chunk}}
             else:
+                clean_sys = (system_prompt or "").strip() or None
                 signature = (
                     provider.strip().lower(),
                     model,
@@ -1147,6 +1168,9 @@ class AgentManager:
                     tuple(sorted(mcp_server_names or ())),
                     settings.use_lightweight_preset,
                     settings.litert_backend,
+                    clean_sys,
+                    temperature,
+                    max_tokens,
                 )
                 entry = self._live_agents.get(session_id)
                 bridge = self._hook_bridges.get(session_id)
@@ -1167,6 +1191,9 @@ class AgentManager:
                         skills_paths=skills_paths,
                         mcp_servers=mcp_servers,
                         hooks=hooks,
+                        system_instructions=clean_sys,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
                     )
                     agent = Agent(config=config)
                     await agent.__aenter__()

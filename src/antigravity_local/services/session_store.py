@@ -75,6 +75,9 @@ class SessionRecord(BaseModel):
     model: str | None = Field(default=None)
     provider: str | None = Field(default=None)
     workspace: str | None = Field(default=None)
+    system_prompt: str | None = Field(default=None)
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    max_tokens: int | None = Field(default=None, ge=1, le=1_000_000)
     parent_session_id: str | None = Field(default=None)
     branched_from_message_id: str | None = Field(default=None)
     messages: list[ChatMessage] = Field(default_factory=list)
@@ -244,6 +247,44 @@ def rename_session(session_id: str, title: str) -> SessionRecord | None:
     if session is None:
         return None
     session.title = clean_title
+    return save_session(session)
+
+
+def update_session_params(
+    session_id: str,
+    *,
+    title: str | None = None,
+    system_prompt: str | None = None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    fields_set: set[str] | None = None,
+) -> SessionRecord | None:
+    """Update title and/or per-session generation parameters on an existing session."""
+    session = get_session(session_id)
+    if session is None:
+        return None
+    provided = fields_set if fields_set is not None else {
+        k
+        for k, v in (
+            ("title", title),
+            ("system_prompt", system_prompt),
+            ("temperature", temperature),
+            ("max_tokens", max_tokens),
+        )
+        if v is not None
+    }
+    if "title" in provided:
+        clean_title = (title or "").strip()
+        if not clean_title:
+            raise ValueError("Session title must not be empty.")
+        session.title = clean_title
+    if "system_prompt" in provided:
+        clean_sp = (system_prompt or "").strip()
+        session.system_prompt = clean_sp or None
+    if "temperature" in provided:
+        session.temperature = temperature
+    if "max_tokens" in provided:
+        session.max_tokens = max_tokens
     return save_session(session)
 
 

@@ -101,7 +101,37 @@
           <input id="tool-approval-toggle" type="checkbox" />
           <span>Tool Approval</span>
         </label>
+
+        <button id="session-params-btn" class="btn small-btn" type="button" title="Per-session system prompt, temperature &amp; max tokens">Params</button>
+        <button id="open-templates-btn" class="btn small-btn" type="button" title="Prompt templates &amp; /slash commands">Templates</button>
+        <button id="theme-toggle-btn" class="btn icon small-btn" type="button" title="Toggle Light / Dark Theme">☀</button>
       </header>
+
+      <div id="session-params-panel" class="session-params-panel hidden" aria-label="Session parameters">
+        <div class="params-grid">
+          <label class="field params-sys-field">
+            <span>System Prompt (per-session)</span>
+            <textarea id="session-system-prompt" rows="2" placeholder="Optional instructions for this conversation…"></textarea>
+          </label>
+          <div class="params-sliders">
+            <label class="field">
+              <span>Temperature: <strong id="session-temp-readout">Default</strong></span>
+              <div class="temp-row">
+                <input id="session-temperature" type="range" min="0" max="2" step="0.1" value="0.7" />
+                <button id="session-temp-reset-btn" class="btn small-btn" type="button" title="Use model default">Reset</button>
+              </div>
+            </label>
+            <label class="field">
+              <span>Max Output Tokens</span>
+              <input id="session-max-tokens" type="number" min="1" max="1000000" placeholder="Default" />
+            </label>
+          </div>
+        </div>
+        <div class="params-actions">
+          <span id="session-params-status" class="muted small"></span>
+          <button id="save-session-params-btn" class="btn primary small-btn" type="button">Apply to Session</button>
+        </div>
+      </div>
 
       <div id="lmstudio-banner" class="startup-banner hidden" role="status">
         <span id="lmstudio-banner-text">LM Studio server is not running.</span>
@@ -126,6 +156,7 @@
       </div>
 
       <div class="composer-wrap">
+        <div id="slash-cmd-menu" class="at-file-menu hidden" role="listbox" aria-label="Slash command templates"></div>
         <div id="at-file-menu" class="at-file-menu hidden" role="listbox" aria-label="Workspace files"></div>
         <div id="attachment-bar" class="attachment-bar hidden" aria-label="Attachments"></div>
         <form id="composer" autocomplete="off">
@@ -309,6 +340,17 @@
           <strong>Planner</strong> and <strong>Executor</strong> (e.g., Gemini 2.5 Pro + a local LM Studio model).
         </p>
       </div>
+      <div class="help-section">
+        <h3>5. Keyboard Shortcuts</h3>
+        <ul class="shortcuts-list">
+          <li><kbd>Ctrl</kbd> + <kbd>K</kbd> — Quick model switcher</li>
+          <li><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd> — Start a new chat</li>
+          <li><kbd>Esc</kbd> — Close modal/menu or stop active generation</li>
+          <li><kbd>/</kbd> — Insert a prompt template / slash command</li>
+          <li><kbd>@</kbd> — Attach a workspace file</li>
+          <li><kbd>Enter</kbd> / <kbd>Shift</kbd> + <kbd>Enter</kbd> — Send / newline</li>
+        </ul>
+      </div>
       <div class="modal-actions">
         <button id="help-close-btn" class="btn primary" type="button">Close</button>
       </div>
@@ -347,6 +389,43 @@
         </div>
       </div>
       <div id="diff-content" class="diff-view"></div>
+    </div>
+  </div>
+
+  <!-- Quick Model Switcher (Ctrl+K) -->
+  <div id="quick-model-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="quick-model-title">
+    <div class="modal quick-model-modal">
+      <h2 id="quick-model-title">Quick Switch Model <span class="muted small">(Ctrl+K)</span></h2>
+      <input id="quick-model-search" type="search" placeholder="Type to filter models…" autocomplete="off" />
+      <div id="quick-model-list" class="quick-model-list" role="listbox"></div>
+      <div class="modal-actions">
+        <button id="quick-model-close-btn" class="btn small-btn" type="button">Close (Esc)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Prompt Templates Manager -->
+  <div id="templates-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="templates-title">
+    <div class="modal model-mgr-modal">
+      <div class="diff-modal-head">
+        <h2 id="templates-title">Prompt Templates &amp; Slash Commands</h2>
+        <button id="templates-close-btn" class="btn small-btn" type="button">Close</button>
+      </div>
+      <p class="muted small">Type <code>/command</code> at the start of the message box to insert a template.</p>
+      <div id="templates-list" class="mgr-model-list"></div>
+      <div class="settings-subsection">
+        <h3>Add Custom Template</h3>
+        <div class="tpl-form-grid">
+          <input id="tpl-name" type="text" placeholder="Name (e.g. Security Audit)" autocomplete="off" />
+          <input id="tpl-command" type="text" placeholder="Command (e.g. audit)" autocomplete="off" />
+          <input id="tpl-desc" type="text" placeholder="Short description (optional)" autocomplete="off" />
+          <textarea id="tpl-content" rows="3" placeholder="Prompt template text…"></textarea>
+        </div>
+        <p id="templates-error" class="error-text" role="alert"></p>
+        <div class="modal-actions">
+          <button id="tpl-save-btn" class="btn primary small-btn" type="button">Save Template</button>
+        </div>
+      </div>
     </div>
   </div>
 
