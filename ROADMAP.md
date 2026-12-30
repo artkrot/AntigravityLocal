@@ -4,11 +4,6 @@
 
 ---
 
-## 3. Smarter Hybrid Orchestration
-- **Plan → Approve → Execute Gate:** Pause after the **Planner** role finishes so the user can review, edit, or approve the plan before handing off to the local **Executor**.
-- **Custom Roles & Presets:** Support adding/removing roles (e.g., *Planner → Coder → Reviewer*), configuring custom per-role system prompts, and saving 1-click orchestration presets.
-- **Automatic Retry & Fallback:** Provide 1-click retry or automatic fallback to another configured model/role when a local model fails tool-calling or times out.
-
 ## 4. Workspace & Context Productivity
 - **Recent Workspaces & Folder Browser (`src/antigravity_local/api/workspace.py`, `src/antigravity_local/static/index.html`):** Track recently used workspaces in a dropdown and add a server-side directory picker endpoint.
 - **File & Image Attachments (`@file`):** Support drag-and-drop or clipboard image paste for multimodal models, plus `@filename` autocomplete to inject workspace files into prompts.

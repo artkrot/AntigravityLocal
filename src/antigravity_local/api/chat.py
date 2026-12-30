@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -22,6 +22,12 @@ from antigravity_local.services.agent_manager import (
 )
 from antigravity_local.services.discovery import discover_models
 from antigravity_local.services.mcp_loader import build_sdk_mcp_servers
+from antigravity_local.services.orchestration_presets import (
+    OrchestrationPreset,
+    delete_preset,
+    list_presets,
+    save_preset,
+)
 from antigravity_local.services.session_store import (
     ChatMessage,
     ToolCallRecord,
@@ -61,6 +67,24 @@ class ToolApprovalRequest(BaseModel):
     approval_id: str = Field(min_length=1)
     approved: bool
     reason: str | None = Field(default=None)
+
+
+class PlanApprovalRequest(BaseModel):
+    """Request body for approving, editing, or rejecting a paused Planner output."""
+
+    approval_id: str = Field(min_length=1)
+    approved: bool
+    edited_plan: str | None = Field(default=None)
+
+
+class RoleRecoveryRequest(BaseModel):
+    """Request body for retrying, falling back, or aborting a failed orchestration role."""
+
+    recovery_id: str = Field(min_length=1)
+    action: Literal["retry", "fallback", "abort"]
+    model: str | None = Field(default=None)
+    provider: str | None = Field(default=None)
+    base_url: str | None = Field(default=None)
 
 
 def _format_sse(event: str, data: dict) -> str:
@@ -397,3 +421,93 @@ async def chat_tool_approval(payload: ToolApprovalRequest) -> dict[str, Any]:
         "approval_id": payload.approval_id,
         "approved": payload.approved,
     }
+
+
+@router.post("/orchestration/plan-approval")
+async def orchestration_plan_approval(payload: PlanApprovalRequest) -> dict[str, Any]:
+    """Approve, optionally edit, or reject a paused orchestration plan."""
+    resolved = agent_manager.resolve_plan_approval(
+        payload.approval_id,
+        approved=payload.approved,
+        edited_plan=payload.edited_plan,
+    )
+    if not resolved:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Pending plan approval '{payload.approval_id}' not found or already resolved.",
+        )
+    return {
+        "resolved": True,
+        "approval_id": payload.approval_id,
+        "approved": payload.approved,
+    }
+
+
+@router.post("/orchestration/recover")
+async def orchestration_recover(payload: RoleRecoveryRequest) -> dict[str, Any]:
+    """Retry, fall back, or abort after an orchestration role failure."""
+    if payload.action in {"retry", "fallback"} and payload.provider:
+        settings = load_settings()
+        resolved_url = _resolve_base_url(payload.provider, payload.base_url, settings)
+        try:
+            enforce_privacy(settings, payload.provider, resolved_url)
+        except PrivacyViolationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=str(exc),
+            ) from exc
+
+    resolved = agent_manager.resolve_role_recovery(
+        payload.recovery_id,
+        action=payload.action,
+        model=payload.model,
+        provider=payload.provider,
+        base_url=payload.base_url,
+    )
+    if not resolved:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Pending role recovery '{payload.recovery_id}' not found or already resolved.",
+        )
+    return {
+        "resolved": True,
+        "recovery_id": payload.recovery_id,
+        "action": payload.action,
+    }
+
+
+@router.get("/orchestration/presets")
+async def orchestration_list_presets() -> dict[str, list[dict[str, Any]]]:
+    """Return built-in and user-saved orchestration presets."""
+    return {"presets": [p.model_dump() for p in list_presets()]}
+
+
+@router.post("/orchestration/presets")
+async def orchestration_save_preset(payload: OrchestrationPreset) -> dict[str, Any]:
+    """Save or update a user orchestration preset."""
+    try:
+        saved = save_preset(payload)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    return saved.model_dump()
+
+
+@router.delete("/orchestration/presets/{preset_id}")
+async def orchestration_delete_preset(preset_id: str) -> dict[str, Any]:
+    """Delete a user-saved orchestration preset."""
+    try:
+        deleted = delete_preset(preset_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Preset '{preset_id}' not found.",
+        )
+    return {"deleted": True, "id": preset_id}

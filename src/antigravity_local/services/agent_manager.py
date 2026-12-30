@@ -161,12 +161,18 @@ def _stringify_tool_output(result: Any, max_len: int = 8000) -> str:
 
 
 class OrchestrationRoleConfig(BaseModel):
-    """Model assignment for a single orchestration role."""
+    """Model assignment and behavior settings for a single orchestration role."""
 
     role: str = Field(min_length=1)
     model: str | None = Field(default=None)
     provider: str | None = Field(default=None)
     base_url: str | None = Field(default=None)
+    system_prompt: str | None = Field(default=None)
+    timeout_seconds: float | None = Field(default=None, gt=0)
+    max_retries: int | None = Field(default=None, ge=0, le=5)
+    fallback_model: str | None = Field(default=None)
+    fallback_provider: str | None = Field(default=None)
+    fallback_base_url: str | None = Field(default=None)
 
 
 class OrchestrationConfig(BaseModel):
@@ -174,6 +180,11 @@ class OrchestrationConfig(BaseModel):
 
     enabled: bool = Field(default=False)
     roles: list[OrchestrationRoleConfig] = Field(default_factory=list)
+    plan_approval_gate: bool = Field(default=False)
+    auto_fallback: bool = Field(default=True)
+    default_timeout_seconds: float = Field(default=120.0, gt=0)
+    default_max_retries: int = Field(default=1, ge=0, le=5)
+    interactive_recovery: bool = Field(default=False)
 
 
 class PrivacyViolationError(Exception):
@@ -221,16 +232,22 @@ def enforce_orchestration_privacy(
     settings: AppSettings,
     orchestration: OrchestrationConfig,
 ) -> Literal["local", "hybrid", "cloud"]:
-    """Validate every assigned orchestration role against Local-Only Lock."""
+    """Validate every assigned orchestration role and fallback against Local-Only Lock."""
     providers: list[str] = []
     base_urls: list[str | None] = []
     for role in orchestration.roles:
-        if not role.provider:
-            continue
-        resolved = _resolve_base_url(role.provider, role.base_url, settings)
-        enforce_privacy(settings, role.provider, resolved)
-        providers.append(role.provider)
-        base_urls.append(resolved)
+        if role.provider:
+            resolved = _resolve_base_url(role.provider, role.base_url, settings)
+            enforce_privacy(settings, role.provider, resolved)
+            providers.append(role.provider)
+            base_urls.append(resolved)
+        if role.fallback_provider:
+            fallback_resolved = _resolve_base_url(
+                role.fallback_provider, role.fallback_base_url, settings
+            )
+            enforce_privacy(settings, role.fallback_provider, fallback_resolved)
+            providers.append(role.fallback_provider)
+            base_urls.append(fallback_resolved)
     return compute_privacy_mode(providers, base_urls)
 
 
@@ -303,6 +320,29 @@ class PendingApproval:
 
 
 @dataclass
+class PendingPlanApproval:
+    """In-flight plan-approval gate between Planner and subsequent roles."""
+
+    approval_id: str
+    session_id: str
+    role: str
+    next_role: str
+    plan_text: str
+    future: asyncio.Future[tuple[bool, str | None]]
+
+
+@dataclass
+class PendingRoleRecovery:
+    """In-flight interactive error recovery prompt for a failed orchestration role."""
+
+    recovery_id: str
+    session_id: str
+    role: str
+    role_index: int
+    future: asyncio.Future[dict[str, Any]]
+
+
+@dataclass
 class _SessionHookBridge:
     """Mutable per-turn bridge connecting SDK hooks to the active SSE queue."""
 
@@ -357,6 +397,8 @@ class AgentManager:
         self._active_tasks: dict[str, asyncio.Task[Any]] = {}
         self._live_agents: dict[str, _LiveAgentEntry] = {}
         self._pending_approvals: dict[str, PendingApproval] = {}
+        self._pending_plan_approvals: dict[str, PendingPlanApproval] = {}
+        self._pending_role_recoveries: dict[str, PendingRoleRecovery] = {}
         self._hook_bridges: dict[str, _SessionHookBridge] = {}
 
     def resolve_tool_approval(
@@ -373,8 +415,47 @@ class AgentManager:
             pending.future.set_result((approved, reason))
         return True
 
+    def resolve_plan_approval(
+        self,
+        approval_id: str,
+        *,
+        approved: bool,
+        edited_plan: str | None = None,
+    ) -> bool:
+        """Resolve a pending plan approval gate, unblocking orchestration."""
+        pending = self._pending_plan_approvals.pop(approval_id, None)
+        if pending is None:
+            return False
+        if not pending.future.done():
+            pending.future.set_result((approved, edited_plan))
+        return True
+
+    def resolve_role_recovery(
+        self,
+        recovery_id: str,
+        *,
+        action: Literal["retry", "fallback", "abort"],
+        model: str | None = None,
+        provider: str | None = None,
+        base_url: str | None = None,
+    ) -> bool:
+        """Resolve a pending interactive role recovery prompt."""
+        pending = self._pending_role_recoveries.pop(recovery_id, None)
+        if pending is None:
+            return False
+        if not pending.future.done():
+            pending.future.set_result(
+                {
+                    "action": action,
+                    "model": model,
+                    "provider": provider,
+                    "base_url": base_url,
+                }
+            )
+        return True
+
     def cancel_session_approvals(self, session_id: str) -> None:
-        """Deny and clean up any pending approvals belonging to *session_id*."""
+        """Deny and clean up any pending approvals or recoveries belonging to *session_id*."""
         to_cancel = [
             aid
             for aid, item in self._pending_approvals.items()
@@ -384,6 +465,26 @@ class AgentManager:
             pending = self._pending_approvals.pop(aid, None)
             if pending is not None and not pending.future.done():
                 pending.future.set_result((False, "Session stopped."))
+
+        plan_ids = [
+            aid
+            for aid, item in self._pending_plan_approvals.items()
+            if item.session_id == session_id
+        ]
+        for aid in plan_ids:
+            pending_plan = self._pending_plan_approvals.pop(aid, None)
+            if pending_plan is not None and not pending_plan.future.done():
+                pending_plan.future.set_result((False, None))
+
+        recovery_ids = [
+            rid
+            for rid, item in self._pending_role_recoveries.items()
+            if item.session_id == session_id
+        ]
+        for rid in recovery_ids:
+            pending_rec = self._pending_role_recoveries.pop(rid, None)
+            if pending_rec is not None and not pending_rec.future.done():
+                pending_rec.future.set_result({"action": "abort"})
 
     def _build_session_hooks(
         self,
@@ -534,11 +635,11 @@ class AgentManager:
 
     def stop(self, session_id: str) -> bool:
         """Cancel an active streaming task for *session_id*, if any."""
-        self.cancel_session_approvals(session_id)
         task = self._active_tasks.get(session_id)
         if task is not None and not task.done():
             task.cancel()
             return True
+        self.cancel_session_approvals(session_id)
         return False
 
     def _build_config(
@@ -551,6 +652,7 @@ class AgentManager:
         skills_paths: list[str] | None = None,
         mcp_servers: list[Any] | None = None,
         hooks: list[Any] | None = None,
+        system_instructions: str | None = None,
     ) -> LocalAgentConfig | LocalOpenAIAgentConfig:
         normalized = provider.strip().lower()
         shared_kwargs: dict[str, Any] = {}
@@ -562,6 +664,8 @@ class AgentManager:
             shared_kwargs["mcp_servers"] = mcp_servers
         if hooks:
             shared_kwargs["hooks"] = hooks
+        if system_instructions and system_instructions.strip():
+            shared_kwargs["system_instructions"] = system_instructions.strip()
 
         if normalized == "gemini":
             api_key = resolve_gemini_api_key(settings)
@@ -775,6 +879,65 @@ class AgentManager:
             if self._active_tasks.get(session_id) is current_task:
                 self._active_tasks.pop(session_id, None)
 
+    async def _stream_single_role_attempt(
+        self,
+        *,
+        session_id: str,
+        role_cfg: OrchestrationRoleConfig,
+        role_prompt: str,
+        model: str,
+        provider: str,
+        base_url: str | None,
+        settings: AppSettings,
+        workspace: str | None,
+        skills_paths: list[str] | None,
+        mcp_servers: list[Any] | None,
+        effective_approval: bool,
+        timeout_seconds: float,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Execute one timed attempt for an orchestration role."""
+        resolved_url = _resolve_base_url(provider, base_url, settings)
+        enforce_privacy(settings, provider, resolved_url)
+
+        async with asyncio.timeout(timeout_seconds):
+            if provider.strip().lower() == "agy":
+                agy_prompt = role_prompt
+                if role_cfg.system_prompt and role_cfg.system_prompt.strip():
+                    agy_prompt = (
+                        f"System instructions:\n{role_cfg.system_prompt.strip()}\n\n"
+                        f"{role_prompt}"
+                    )
+                async for chunk in self._stream_agy(
+                    agy_prompt,
+                    model,
+                    workspace=workspace,
+                ):
+                    if chunk:
+                        yield {"event": "token", "data": {"text": chunk}}
+            else:
+                bridge = _SessionHookBridge()
+                hooks = self._build_session_hooks(session_id, bridge)
+                config = self._build_config(
+                    model,
+                    provider,
+                    resolved_url,
+                    settings,
+                    workspace=workspace,
+                    skills_paths=skills_paths,
+                    mcp_servers=mcp_servers,
+                    hooks=hooks,
+                    system_instructions=role_cfg.system_prompt,
+                )
+                async with Agent(config=config) as agent:
+                    async for event in self._stream_agent_with_bridge(
+                        agent,
+                        role_prompt,
+                        bridge,
+                        require_approval=effective_approval,
+                        role=role_cfg.role,
+                    ):
+                        yield event
+
     async def stream_orchestration(
         self,
         session_id: str,
@@ -787,7 +950,7 @@ class AgentManager:
         history: list[dict[str, str]] | None = None,
         require_tool_approval: bool | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
-        """Execute each assigned orchestration role sequentially and stream output."""
+        """Execute assigned orchestration roles with plan gates, retries, and fallbacks."""
         enforce_orchestration_privacy(settings, orchestration)
 
         effective_approval = (
@@ -801,62 +964,290 @@ class AgentManager:
             self._active_tasks[session_id] = current_task
 
         prior_history = history or []
+        active_roles = [r for r in orchestration.roles if r.model and r.provider]
+        plan_gate_index: int | None = None
+        if orchestration.plan_approval_gate and len(active_roles) > 1:
+            planner_idx = next(
+                (
+                    i
+                    for i, r in enumerate(active_roles[:-1])
+                    if r.role.strip().lower() == "planner"
+                ),
+                None,
+            )
+            plan_gate_index = planner_idx if planner_idx is not None else 0
+
         previous_output = ""
         try:
-            for idx, role_cfg in enumerate(orchestration.roles):
-                if not role_cfg.model or not role_cfg.provider:
-                    continue
-                resolved_url = _resolve_base_url(role_cfg.provider, role_cfg.base_url, settings)
-                header = f"\n\n### [{role_cfg.role.title()} — {role_cfg.provider}:{role_cfg.model}]\n"
-                yield {"event": "token", "data": {"text": header}}
+            for idx, role_cfg in enumerate(active_roles):
+                assert role_cfg.model is not None and role_cfg.provider is not None
 
                 if idx == 0:
                     role_prompt = format_history_prompt(prior_history, message)
                 elif previous_output:
                     role_prompt = (
                         f"User request:\n{format_history_prompt(prior_history, message)}\n\n"
-                        f"Previous role ({orchestration.roles[idx - 1].role}) output:\n{previous_output}\n\n"
+                        f"Previous role ({active_roles[idx - 1].role}) output:\n{previous_output}\n\n"
                         f"Continue as {role_cfg.role}."
                     )
                 else:
                     role_prompt = format_history_prompt(prior_history, message)
 
+                timeout_s = (
+                    role_cfg.timeout_seconds
+                    if role_cfg.timeout_seconds is not None
+                    else orchestration.default_timeout_seconds
+                )
+                max_retries = (
+                    role_cfg.max_retries
+                    if role_cfg.max_retries is not None
+                    else orchestration.default_max_retries
+                )
+
+                current_model = role_cfg.model
+                current_provider = role_cfg.provider
+                current_base_url = role_cfg.base_url
+                used_fallback = False
+                attempt = 0
+
+                yield {
+                    "event": "role_start",
+                    "data": {
+                        "role": role_cfg.role,
+                        "role_index": idx,
+                        "model": current_model,
+                        "provider": current_provider,
+                    },
+                }
+                header = f"\n\n### [{role_cfg.role.title()} — {current_provider}:{current_model}]\n"
+                yield {"event": "token", "data": {"text": header}}
+
                 role_chunks: list[str] = []
-                if role_cfg.provider.strip().lower() == "agy":
-                    async for chunk in self._stream_agy(
-                        role_prompt,
-                        role_cfg.model,
-                        workspace=workspace,
-                    ):
-                        if chunk:
-                            role_chunks.append(chunk)
-                            yield {"event": "token", "data": {"text": chunk}}
-                else:
-                    bridge = _SessionHookBridge()
-                    hooks = self._build_session_hooks(session_id, bridge)
-                    config = self._build_config(
-                        role_cfg.model,
-                        role_cfg.provider,
-                        resolved_url,
-                        settings,
-                        workspace=workspace,
-                        skills_paths=skills_paths,
-                        mcp_servers=mcp_servers,
-                        hooks=hooks,
-                    )
-                    async with Agent(config=config) as agent:
-                        async for event in self._stream_agent_with_bridge(
-                            agent,
-                            role_prompt,
-                            bridge,
-                            require_approval=effective_approval,
-                            role=role_cfg.role,
+                while True:
+                    role_chunks = []
+                    try:
+                        async for event in self._stream_single_role_attempt(
+                            session_id=session_id,
+                            role_cfg=role_cfg,
+                            role_prompt=role_prompt,
+                            model=current_model,
+                            provider=current_provider,
+                            base_url=current_base_url,
+                            settings=settings,
+                            workspace=workspace,
+                            skills_paths=skills_paths,
+                            mcp_servers=mcp_servers,
+                            effective_approval=effective_approval,
+                            timeout_seconds=timeout_s,
                         ):
                             if event["event"] == "token":
                                 role_chunks.append(event["data"].get("text", ""))
                             yield event
+                        break
+                    except asyncio.CancelledError:
+                        raise
+                    except PrivacyViolationError:
+                        raise
+                    except Exception as exc:
+                        reason = str(exc).strip() or type(exc).__name__
+                        if attempt < max_retries:
+                            attempt += 1
+                            yield {
+                                "event": "role_retry",
+                                "data": {
+                                    "role": role_cfg.role,
+                                    "role_index": idx,
+                                    "attempt": attempt,
+                                    "max_retries": max_retries,
+                                    "model": current_model,
+                                    "provider": current_provider,
+                                    "reason": reason,
+                                },
+                            }
+                            continue
+
+                        has_fallback = bool(
+                            role_cfg.fallback_model and role_cfg.fallback_provider
+                        )
+                        if (
+                            orchestration.auto_fallback
+                            and not used_fallback
+                            and has_fallback
+                        ):
+                            prev_model = current_model
+                            prev_provider = current_provider
+                            used_fallback = True
+                            attempt = 0
+                            current_model = role_cfg.fallback_model  # type: ignore[assignment]
+                            current_provider = role_cfg.fallback_provider  # type: ignore[assignment]
+                            current_base_url = role_cfg.fallback_base_url
+                            yield {
+                                "event": "role_fallback",
+                                "data": {
+                                    "role": role_cfg.role,
+                                    "role_index": idx,
+                                    "from_model": prev_model,
+                                    "from_provider": prev_provider,
+                                    "to_model": current_model,
+                                    "to_provider": current_provider,
+                                    "reason": reason,
+                                },
+                            }
+                            fallback_header = (
+                                f"\n\n#### [Fallback {role_cfg.role.title()} — "
+                                f"{current_provider}:{current_model}]\n"
+                            )
+                            yield {"event": "token", "data": {"text": fallback_header}}
+                            continue
+
+                        if orchestration.interactive_recovery:
+                            recovery_id = uuid.uuid4().hex[:12]
+                            loop = asyncio.get_running_loop()
+                            rec_fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+                            self._pending_role_recoveries[recovery_id] = PendingRoleRecovery(
+                                recovery_id=recovery_id,
+                                session_id=session_id,
+                                role=role_cfg.role,
+                                role_index=idx,
+                                future=rec_fut,
+                            )
+                            yield {
+                                "event": "role_error_recovery_required",
+                                "data": {
+                                    "recovery_id": recovery_id,
+                                    "role": role_cfg.role,
+                                    "role_index": idx,
+                                    "model": current_model,
+                                    "provider": current_provider,
+                                    "error": reason,
+                                    "has_fallback": has_fallback and not used_fallback,
+                                },
+                            }
+                            try:
+                                decision = await rec_fut
+                            finally:
+                                self._pending_role_recoveries.pop(recovery_id, None)
+
+                            action = decision.get("action", "abort")
+                            yield {
+                                "event": "role_error_recovery_resolved",
+                                "data": {
+                                    "recovery_id": recovery_id,
+                                    "role": role_cfg.role,
+                                    "role_index": idx,
+                                    "action": action,
+                                    "model": decision.get("model") or current_model,
+                                    "provider": decision.get("provider") or current_provider,
+                                },
+                            }
+
+                            if action == "abort":
+                                yield {
+                                    "event": "stopped",
+                                    "data": {
+                                        "session_id": session_id,
+                                        "reason": f"Aborted after role '{role_cfg.role}' failed.",
+                                    },
+                                }
+                                return
+
+                            if action == "fallback" and has_fallback:
+                                used_fallback = True
+                                attempt = 0
+                                current_model = role_cfg.fallback_model  # type: ignore[assignment]
+                                current_provider = role_cfg.fallback_provider  # type: ignore[assignment]
+                                current_base_url = role_cfg.fallback_base_url
+                                yield {
+                                    "event": "token",
+                                    "data": {
+                                        "text": (
+                                            f"\n\n#### [Fallback {role_cfg.role.title()} — "
+                                            f"{current_provider}:{current_model}]\n"
+                                        )
+                                    },
+                                }
+                                continue
+
+                            if action == "retry":
+                                attempt = 0
+                                if decision.get("model") and decision.get("provider"):
+                                    current_model = str(decision["model"])
+                                    current_provider = str(decision["provider"])
+                                    current_base_url = decision.get("base_url")
+                                    yield {
+                                        "event": "token",
+                                        "data": {
+                                            "text": (
+                                                f"\n\n#### [Retry {role_cfg.role.title()} — "
+                                                f"{current_provider}:{current_model}]\n"
+                                            )
+                                        },
+                                    }
+                                continue
+
+                        raise
+
+                yield {
+                    "event": "role_end",
+                    "data": {
+                        "role": role_cfg.role,
+                        "role_index": idx,
+                        "model": current_model,
+                        "provider": current_provider,
+                    },
+                }
 
                 previous_output = "".join(role_chunks)
+
+                if plan_gate_index is not None and idx == plan_gate_index:
+                    approval_id = uuid.uuid4().hex[:12]
+                    next_role_name = active_roles[idx + 1].role
+                    loop = asyncio.get_running_loop()
+                    plan_fut: asyncio.Future[tuple[bool, str | None]] = loop.create_future()
+                    self._pending_plan_approvals[approval_id] = PendingPlanApproval(
+                        approval_id=approval_id,
+                        session_id=session_id,
+                        role=role_cfg.role,
+                        next_role=next_role_name,
+                        plan_text=previous_output,
+                        future=plan_fut,
+                    )
+                    yield {
+                        "event": "plan_approval_required",
+                        "data": {
+                            "approval_id": approval_id,
+                            "role": role_cfg.role,
+                            "next_role": next_role_name,
+                            "plan": previous_output,
+                        },
+                    }
+                    try:
+                        approved, edited_plan = await plan_fut
+                    finally:
+                        self._pending_plan_approvals.pop(approval_id, None)
+
+                    was_edited = edited_plan is not None and edited_plan != previous_output
+                    yield {
+                        "event": "plan_approval_resolved",
+                        "data": {
+                            "approval_id": approval_id,
+                            "role": role_cfg.role,
+                            "next_role": next_role_name,
+                            "approved": approved,
+                            "edited": was_edited,
+                        },
+                    }
+                    if not approved:
+                        yield {
+                            "event": "stopped",
+                            "data": {
+                                "session_id": session_id,
+                                "reason": "Plan rejected by user.",
+                            },
+                        }
+                        return
+                    if edited_plan is not None and edited_plan.strip():
+                        previous_output = edited_plan
 
             yield {"event": "done", "data": {"session_id": session_id}}
         except asyncio.CancelledError:

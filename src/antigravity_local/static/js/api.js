@@ -96,6 +96,75 @@ export async function respondToToolApproval(approvalId, approved, reason = null)
   return res.json();
 }
 
+export async function fetchOrchestrationPresets() {
+  const res = await fetch("/api/chat/orchestration/presets");
+  if (!res.ok) {
+    throw new Error(`Failed to load presets (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function saveOrchestrationPreset(preset) {
+  const res = await fetch("/api/chat/orchestration/presets", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(preset),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Failed to save preset (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function deleteOrchestrationPreset(presetId) {
+  const res = await fetch(
+    `/api/chat/orchestration/presets/${encodeURIComponent(presetId)}`,
+    { method: "DELETE" }
+  );
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Failed to delete preset (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function respondToPlanApproval(approvalId, approved, editedPlan = null) {
+  const res = await fetch("/api/chat/orchestration/plan-approval", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      approval_id: approvalId,
+      approved,
+      edited_plan: editedPlan,
+    }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Plan approval failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function respondToRoleRecovery(recoveryId, action, override = {}) {
+  const res = await fetch("/api/chat/orchestration/recover", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      recovery_id: recoveryId,
+      action,
+      model: override.model || null,
+      provider: override.provider || null,
+      base_url: override.base_url || null,
+    }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Role recovery failed (${res.status})`);
+  }
+  return res.json();
+}
+
 export async function fetchWorkspaceCapabilities(workspace = "") {
   const qs = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
   const res = await fetch(`/api/workspace/capabilities${qs}`);
@@ -263,6 +332,12 @@ export async function streamChat(payload, handlers, signal) {
       else if (eventName === "tool_approval_required") handlers.onToolApprovalRequired?.(parsed);
       else if (eventName === "tool_approval_resolved") handlers.onToolApprovalResolved?.(parsed);
       else if (eventName === "tool_end") handlers.onToolEnd?.(parsed);
+      else if (eventName === "plan_approval_required") handlers.onPlanApprovalRequired?.(parsed);
+      else if (eventName === "plan_approval_resolved") handlers.onPlanApprovalResolved?.(parsed);
+      else if (eventName === "role_retry") handlers.onRoleRetry?.(parsed);
+      else if (eventName === "role_fallback") handlers.onRoleFallback?.(parsed);
+      else if (eventName === "role_error_recovery_required") handlers.onRoleRecoveryRequired?.(parsed);
+      else if (eventName === "role_error_recovery_resolved") handlers.onRoleRecoveryResolved?.(parsed);
       else if (eventName === "session") handlers.onSession?.(parsed);
       else if (eventName === "done") handlers.onDone?.(parsed);
       else if (eventName === "stopped") handlers.onStopped?.(parsed);
