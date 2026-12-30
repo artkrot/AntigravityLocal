@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import shutil
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from google.antigravity import Agent, LocalAgentConfig, LocalOpenAIAgentConfig
@@ -125,11 +127,52 @@ def _resolve_base_url(
     return None
 
 
+def format_history_prompt(
+    history: list[dict[str, str]],
+    current_message: str,
+    max_turns: int = 20,
+) -> str:
+    """Format prior conversation turns with the current user message for replay."""
+    if not history:
+        return current_message
+    recent = history[-max_turns:]
+    lines: list[str] = ["Conversation history:"]
+    for item in recent:
+        role_label = "User" if item.get("role") == "user" else "Assistant"
+        content = (item.get("content") or "").strip()
+        if content:
+            lines.append(f"{role_label}: {content}")
+    lines.append("")
+    lines.append(f"Current user message:\n{current_message}")
+    return "\n\n".join(lines)
+
+
+@dataclass
+class _LiveAgentEntry:
+    """Active SDK Agent bound to a session and its configuration signature."""
+
+    agent: Any
+    signature: tuple[Any, ...]
+
+
 class AgentManager:
-    """Manages active agent streaming sessions and cancellation."""
+    """Manages active agent streaming sessions, multi-turn memory, and cancellation."""
 
     def __init__(self) -> None:
         self._active_tasks: dict[str, asyncio.Task[Any]] = {}
+        self._live_agents: dict[str, _LiveAgentEntry] = {}
+
+    async def reset_session(self, session_id: str) -> None:
+        """Close and remove any live Agent cached for *session_id*."""
+        entry = self._live_agents.pop(session_id, None)
+        if entry is not None:
+            with contextlib.suppress(Exception):
+                await entry.agent.__aexit__(None, None, None)
+
+    async def close_all(self) -> None:
+        """Close all cached live Agent instances (called on app shutdown)."""
+        for sid in list(self._live_agents.keys()):
+            await self.reset_session(sid)
 
     def stop(self, session_id: str) -> bool:
         """Cancel an active streaming task for *session_id*, if any."""
@@ -234,6 +277,8 @@ class AgentManager:
         workspace: str | None = None,
         skills_paths: list[str] | None = None,
         mcp_servers: list[Any] | None = None,
+        history: list[dict[str, str]] | None = None,
+        mcp_server_names: list[str] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Run an Agent turn and yield structured SSE event dicts."""
         resolved_url = _resolve_base_url(provider, base_url, settings)
@@ -243,38 +288,64 @@ class AgentManager:
         if current_task is not None:
             self._active_tasks[session_id] = current_task
 
+        prior_history = history or []
         try:
             if provider.strip().lower() == "agy":
-                async for chunk in self._stream_agy(message, model, workspace=workspace):
+                prompt = format_history_prompt(prior_history, message)
+                async for chunk in self._stream_agy(prompt, model, workspace=workspace):
                     if chunk:
                         yield {"event": "token", "data": {"text": chunk}}
             else:
-                config = self._build_config(
+                signature = (
+                    provider.strip().lower(),
                     model,
-                    provider,
                     resolved_url,
-                    settings,
-                    workspace=workspace,
-                    skills_paths=skills_paths,
-                    mcp_servers=mcp_servers,
+                    workspace,
+                    tuple(sorted(skills_paths or ())),
+                    tuple(sorted(mcp_server_names or ())),
+                    settings.use_lightweight_preset,
                 )
-                async with Agent(config=config) as agent:
-                    response = await agent.chat(message)
+                entry = self._live_agents.get(session_id)
+                if entry is not None and entry.signature == signature:
+                    agent = entry.agent
+                    prompt = message
+                else:
+                    await self.reset_session(session_id)
+                    config = self._build_config(
+                        model,
+                        provider,
+                        resolved_url,
+                        settings,
+                        workspace=workspace,
+                        skills_paths=skills_paths,
+                        mcp_servers=mcp_servers,
+                    )
+                    agent = Agent(config=config)
+                    await agent.__aenter__()
+                    self._live_agents[session_id] = _LiveAgentEntry(
+                        agent=agent,
+                        signature=signature,
+                    )
+                    prompt = format_history_prompt(prior_history, message)
 
-                    thoughts = getattr(response, "thoughts", None)
-                    if thoughts is not None:
-                        async for thought in thoughts:
-                            if thought:
-                                yield {"event": "thought", "data": {"text": str(thought)}}
+                response = await agent.chat(prompt)
 
-                    async for token in response:
-                        if token:
-                            yield {"event": "token", "data": {"text": str(token)}}
+                thoughts = getattr(response, "thoughts", None)
+                if thoughts is not None:
+                    async for thought in thoughts:
+                        if thought:
+                            yield {"event": "thought", "data": {"text": str(thought)}}
+
+                async for token in response:
+                    if token:
+                        yield {"event": "token", "data": {"text": str(token)}}
 
             yield {"event": "done", "data": {"session_id": session_id}}
         except asyncio.CancelledError:
+            await self.reset_session(session_id)
             yield {"event": "stopped", "data": {"session_id": session_id}}
         except Exception as exc:
+            await self.reset_session(session_id)
             yield {"event": "error", "data": {"message": str(exc)}}
         finally:
             if self._active_tasks.get(session_id) is current_task:
@@ -289,6 +360,7 @@ class AgentManager:
         workspace: str | None = None,
         skills_paths: list[str] | None = None,
         mcp_servers: list[Any] | None = None,
+        history: list[dict[str, str]] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Execute each assigned orchestration role sequentially and stream output."""
         enforce_orchestration_privacy(settings, orchestration)
@@ -297,6 +369,7 @@ class AgentManager:
         if current_task is not None:
             self._active_tasks[session_id] = current_task
 
+        prior_history = history or []
         previous_output = ""
         try:
             for idx, role_cfg in enumerate(orchestration.roles):
@@ -306,13 +379,16 @@ class AgentManager:
                 header = f"\n\n### [{role_cfg.role.title()} — {role_cfg.provider}:{role_cfg.model}]\n"
                 yield {"event": "token", "data": {"text": header}}
 
-                role_prompt = message
-                if idx > 0 and previous_output:
+                if idx == 0:
+                    role_prompt = format_history_prompt(prior_history, message)
+                elif previous_output:
                     role_prompt = (
-                        f"User request:\n{message}\n\n"
+                        f"User request:\n{format_history_prompt(prior_history, message)}\n\n"
                         f"Previous role ({orchestration.roles[idx - 1].role}) output:\n{previous_output}\n\n"
                         f"Continue as {role_cfg.role}."
                     )
+                else:
+                    role_prompt = format_history_prompt(prior_history, message)
 
                 role_chunks: list[str] = []
                 if role_cfg.provider.strip().lower() == "agy":

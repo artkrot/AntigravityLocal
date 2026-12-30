@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from antigravity_local import __version__
-from antigravity_local.api import chat, models, settings, workspace
+from antigravity_local.api import chat, models, sessions, settings, workspace
+from antigravity_local.services.agent_manager import agent_manager
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+@asynccontextmanager
+async def _lifespan(_: FastAPI):
+    try:
+        yield
+    finally:
+        await agent_manager.close_all()
 
 
 def create_app() -> FastAPI:
@@ -19,12 +29,14 @@ def create_app() -> FastAPI:
         title="Antigravity Local",
         version=__version__,
         description="Local-first Web UI and backend built on the google-antigravity SDK",
+        lifespan=_lifespan,
     )
 
     app.include_router(models.router)
     app.include_router(settings.router)
     app.include_router(chat.router)
     app.include_router(workspace.router)
+    app.include_router(sessions.router)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

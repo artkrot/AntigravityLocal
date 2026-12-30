@@ -100,9 +100,88 @@ export async function validateWorkspace(path) {
   return res.json();
 }
 
+export async function fetchSessions(query = "") {
+  const qs = query ? `?q=${encodeURIComponent(query)}` : "";
+  const res = await fetch(`/api/sessions${qs}`);
+  if (!res.ok) {
+    throw new Error(`Failed to load sessions (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function createSession(body = {}) {
+  const res = await fetch("/api/sessions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to create session (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchSession(sessionId) {
+  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`);
+  if (!res.ok) {
+    throw new Error(`Failed to load session (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function renameSession(sessionId, title) {
+  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to rename session (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function deleteSession(sessionId) {
+  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to delete session (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function truncateSession(sessionId, keepCount) {
+  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/truncate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ keep_count: keepCount }),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to truncate session (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function branchSession(sessionId, options = {}) {
+  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/branch`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(options),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to branch session (${res.status})`);
+  }
+  return res.json();
+}
+
+export function getSessionExportUrl(sessionId, format = "md") {
+  return `/api/sessions/${encodeURIComponent(sessionId)}/export?format=${encodeURIComponent(format)}`;
+}
+
 /**
  * Stream a chat turn. Handles both JSON `model_selection_required` responses
- * and `text/event-stream` SSE events (`thought`, `token`, `done`, `stopped`, `error`).
+ * and `text/event-stream` SSE events (`thought`, `token`, `session`, `done`, `stopped`, `error`).
  */
 export async function streamChat(payload, handlers, signal) {
   const res = await fetch("/api/chat/stream", {
@@ -163,6 +242,7 @@ export async function streamChat(payload, handlers, signal) {
 
       if (eventName === "thought") handlers.onThought?.(parsed.text || "");
       else if (eventName === "token") handlers.onToken?.(parsed.text || "");
+      else if (eventName === "session") handlers.onSession?.(parsed);
       else if (eventName === "done") handlers.onDone?.(parsed);
       else if (eventName === "stopped") handlers.onStopped?.(parsed);
       else if (eventName === "error") handlers.onError?.(parsed.message || "Unknown error");

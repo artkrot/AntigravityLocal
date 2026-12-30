@@ -1,11 +1,18 @@
 import {
+  branchSession,
+  deleteSession,
   fetchLmStudioStatus,
   fetchModels,
+  fetchSession,
+  fetchSessions,
   fetchSettings,
   fetchWorkspaceCapabilities,
+  getSessionExportUrl,
+  renameSession,
   startLmStudio,
   stopChat,
   streamChat,
+  truncateSession,
   updateSettings,
   validateOrchestration,
   validateWorkspace,
@@ -13,8 +20,14 @@ import {
 import {
   appendUserMessage,
   createAssistantMessage,
+  openInlineEdit,
   renderEmptyState,
+  renderSavedAssistantMessage,
 } from "./chat.js";
+
+function newSessionId() {
+  return crypto.randomUUID ? crypto.randomUUID() : `sess-${Date.now()}`;
+}
 
 const state = {
   settings: null,
@@ -26,8 +39,10 @@ const state = {
     { role: "executor", model: "", provider: "", base_url: null },
   ],
   privacyMode: "local", // "local" | "hybrid" | "cloud"
-  sessionId: crypto.randomUUID ? crypto.randomUUID() : `sess-${Date.now()}`,
+  sessionId: newSessionId(),
   sessions: [],
+  messages: [],
+  sessionSearch: "",
   skills: [],
   mcpServers: [],
   enabledSkills: new Set(),
@@ -38,6 +53,7 @@ const state = {
 
 const els = {
   newChatBtn: document.getElementById("new-chat-btn"),
+  sessionSearch: document.getElementById("session-search"),
   sessionList: document.getElementById("session-list"),
   sessionEmpty: document.getElementById("session-empty"),
   workspaceInput: document.getElementById("workspace-input"),
@@ -304,6 +320,161 @@ async function refreshModels(force = false) {
   }
 }
 
+async function refreshSessionList(query = state.sessionSearch) {
+  try {
+    const data = await fetchSessions(query);
+    state.sessions = data.sessions || [];
+    renderSessionList();
+  } catch (err) {
+    setStatus(err.message);
+  }
+}
+
+function renderSessionList() {
+  els.sessionList.innerHTML = "";
+  const hasItems = state.sessions.length > 0;
+  els.sessionEmpty.classList.toggle("hidden", hasItems);
+  if (!hasItems) {
+    els.sessionEmpty.textContent = state.sessionSearch
+      ? "No matching conversations."
+      : "No saved conversations yet.";
+    return;
+  }
+
+  for (const s of state.sessions) {
+    const li = document.createElement("li");
+    li.className = "session-row";
+    if (s.id === state.sessionId) li.classList.add("active");
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "session-item";
+    openBtn.title = s.title;
+
+    const titleSpan = document.createElement("span");
+    titleSpan.className = "session-title-text";
+    titleSpan.textContent = s.title || "New Chat";
+
+    const metaSpan = document.createElement("span");
+    metaSpan.className = "session-meta";
+    metaSpan.textContent = `${s.message_count} msg${s.message_count === 1 ? "" : "s"}`;
+    if (s.parent_session_id) {
+      const tag = document.createElement("span");
+      tag.className = "branch-tag";
+      tag.textContent = "branch";
+      metaSpan.appendChild(tag);
+    }
+
+    openBtn.append(titleSpan, metaSpan);
+    openBtn.addEventListener("click", () => {
+      if (!state.isStreaming) loadSession(s.id);
+    });
+
+    const actions = document.createElement("div");
+    actions.className = "session-actions";
+
+    const renameBtn = document.createElement("button");
+    renameBtn.type = "button";
+    renameBtn.className = "session-action-btn";
+    renameBtn.title = "Rename";
+    renameBtn.textContent = "✎";
+    renameBtn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const next = window.prompt("Rename conversation:", s.title);
+      if (!next || !next.trim()) return;
+      try {
+        await renameSession(s.id, next.trim());
+        await refreshSessionList();
+      } catch (err) {
+        setStatus(err.message);
+      }
+    });
+
+    const exportMdLink = document.createElement("a");
+    exportMdLink.className = "session-action-btn";
+    exportMdLink.title = "Export Markdown";
+    exportMdLink.href = getSessionExportUrl(s.id, "md");
+    exportMdLink.download = "";
+    exportMdLink.textContent = "⬇";
+    exportMdLink.addEventListener("click", (e) => e.stopPropagation());
+
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "session-action-btn danger-action";
+    deleteBtn.title = "Delete";
+    deleteBtn.textContent = "✕";
+    deleteBtn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (!window.confirm(`Delete "${s.title}"?`)) return;
+      try {
+        await deleteSession(s.id);
+        if (s.id === state.sessionId) {
+          startNewChat();
+        }
+        await refreshSessionList();
+      } catch (err) {
+        setStatus(err.message);
+      }
+    });
+
+    actions.append(renameBtn, exportMdLink, deleteBtn);
+    li.append(openBtn, actions);
+    els.sessionList.appendChild(li);
+  }
+}
+
+function renderSessionMessages() {
+  els.chatLog.innerHTML = "";
+  if (!state.messages.length) {
+    renderEmptyState(els.chatLog);
+    return;
+  }
+  state.messages.forEach((msg, index) => {
+    if (msg.role === "user") {
+      appendUserMessage(els.chatLog, msg.content, { id: msg.id, index });
+    } else {
+      renderSavedAssistantMessage(els.chatLog, msg, index, state.models);
+    }
+  });
+}
+
+async function loadSession(sessionId) {
+  try {
+    const session = await fetchSession(sessionId);
+    state.sessionId = session.id;
+    state.messages = session.messages || [];
+    localStorage.setItem("agl_active_session", session.id);
+
+    if (session.workspace) {
+      els.workspaceInput.value = session.workspace;
+      localStorage.setItem("agl_workspace", session.workspace);
+      await refreshCapabilities();
+    }
+    if (session.model && session.provider) {
+      const key = `${session.provider}::${session.model}`;
+      if (findModelByKey(key)) {
+        els.modelSelect.value = key;
+        syncSingleModePrivacyBadge();
+      }
+    }
+
+    renderSessionMessages();
+    renderSessionList();
+    setStatus(`Loaded: ${session.title}`);
+  } catch (err) {
+    setStatus(err.message);
+  }
+}
+
+function startNewChat() {
+  state.sessionId = newSessionId();
+  state.messages = [];
+  localStorage.removeItem("agl_active_session");
+  renderEmptyState(els.chatLog);
+  renderSessionList();
+  setStatus("Started new conversation");
+}
+
 function setStreamingUI(streaming) {
   state.isStreaming = streaming;
   els.sendBtn.classList.toggle("hidden", streaming);
@@ -311,50 +482,68 @@ function setStreamingUI(streaming) {
   els.promptInput.disabled = streaming;
 }
 
-async function handleSend(e) {
-  e.preventDefault();
+async function sendPrompt(text, { saveUserMessage = true, modelOverride = null } = {}) {
   if (state.isStreaming) return;
-  const text = els.promptInput.value.trim();
-  if (!text) return;
+  const trimmed = text.trim();
+  if (!trimmed) return;
 
   const workspacePath = els.workspaceInput.value.trim() || null;
   const enabledSkills = Array.from(state.enabledSkills);
   const enabledMcpServers = Array.from(state.enabledMcpServers);
 
   let payload;
-  if (state.mode === "orchestration") {
+  let usedModel = null;
+  let usedProvider = null;
+
+  if (state.mode === "orchestration" && !modelOverride) {
     payload = {
       session_id: state.sessionId,
-      message: text,
+      message: trimmed,
       workspace: workspacePath,
       enabled_skills: enabledSkills,
       enabled_mcp_servers: enabledMcpServers,
+      save_user_message: saveUserMessage,
       orchestration: {
         enabled: true,
         roles: state.orchestrationRoles,
       },
     };
+    usedProvider = "orchestration";
   } else {
-    const selected = findModelByKey(els.modelSelect.value);
+    const selected = modelOverride || findModelByKey(els.modelSelect.value);
     if (!selected) {
       setStatus("Select a model first (or start LM Studio / Ollama).");
       return;
     }
+    usedModel = selected.id;
+    usedProvider = selected.provider;
     payload = {
       session_id: state.sessionId,
-      message: text,
+      message: trimmed,
       model: selected.id,
       provider: selected.provider,
       base_url: selected.base_url,
       workspace: workspacePath,
       enabled_skills: enabledSkills,
       enabled_mcp_servers: enabledMcpServers,
+      save_user_message: saveUserMessage,
     };
   }
 
-  els.promptInput.value = "";
-  appendUserMessage(els.chatLog, text);
-  const assistant = createAssistantMessage(els.chatLog);
+  let userCard = null;
+  if (saveUserMessage) {
+    const userIndex = state.messages.length;
+    userCard = appendUserMessage(els.chatLog, trimmed, { index: userIndex });
+    state.messages.push({ role: "user", content: trimmed });
+  }
+
+  const assistantIndex = state.messages.length;
+  const assistant = createAssistantMessage(els.chatLog, {
+    index: assistantIndex,
+    model: usedModel,
+    provider: usedProvider,
+    models: state.models,
+  });
 
   state.abortController = new AbortController();
   setStreamingUI(true);
@@ -366,6 +555,24 @@ async function handleSend(e) {
       {
         onThought: (chunk) => assistant.appendThought(chunk),
         onToken: (chunk) => assistant.appendToken(chunk),
+        onSession: (info) => {
+          localStorage.setItem("agl_active_session", info.session_id);
+          if (userCard && info.user_message_id) {
+            userCard.dataset.messageId = info.user_message_id;
+          }
+          if (info.assistant_message_id) {
+            assistant.setMeta({ id: info.assistant_message_id, index: assistantIndex });
+          }
+          state.messages.push({
+            id: info.assistant_message_id,
+            role: "assistant",
+            content: assistant.getAnswerText(),
+            thoughts: assistant.getThoughtText() || null,
+            model: usedModel,
+            provider: usedProvider,
+          });
+          refreshSessionList();
+        },
         onError: (msg) => {
           assistant.setError(msg);
           setStatus(`Error: ${msg}`);
@@ -399,6 +606,15 @@ async function handleSend(e) {
     setStreamingUI(false);
     els.promptInput.focus();
   }
+}
+
+async function handleSend(e) {
+  e.preventDefault();
+  if (state.isStreaming) return;
+  const text = els.promptInput.value.trim();
+  if (!text) return;
+  els.promptInput.value = "";
+  await sendPrompt(text, { saveUserMessage: true });
 }
 
 async function handleStop() {
@@ -549,21 +765,109 @@ async function init() {
   });
   els.refreshCapsBtn.addEventListener("click", refreshCapabilities);
 
-  // Copy code button delegation
-  els.chatLog.addEventListener("click", (e) => {
-    const btn = e.target.closest(".copy-code-btn");
-    if (!btn) return;
-    const code = btn.nextElementSibling?.textContent || "";
-    navigator.clipboard?.writeText(code).then(() => {
-      btn.textContent = "Copied";
-      setTimeout(() => (btn.textContent = "Copy"), 1200);
-    });
+  // Copy code + Edit / Regenerate / Branch action delegation
+  els.chatLog.addEventListener("click", async (e) => {
+    const copyBtn = e.target.closest(".copy-code-btn");
+    if (copyBtn) {
+      const code = copyBtn.nextElementSibling?.textContent || "";
+      navigator.clipboard?.writeText(code).then(() => {
+        copyBtn.textContent = "Copied";
+        setTimeout(() => (copyBtn.textContent = "Copy"), 1200);
+      });
+      return;
+    }
+
+    const actionBtn = e.target.closest("[data-action]");
+    if (!actionBtn || state.isStreaming) return;
+    const card = actionBtn.closest(".msg");
+    if (!card) return;
+    const action = actionBtn.dataset.action;
+    const index = Number(card.dataset.messageIndex);
+    const messageId = card.dataset.messageId || null;
+
+    if (action === "edit" && Number.isInteger(index)) {
+      openInlineEdit(card, async (newText) => {
+        try {
+          const updated = await truncateSession(state.sessionId, index);
+          state.messages = updated.messages || [];
+          renderSessionMessages();
+          await sendPrompt(newText, { saveUserMessage: true });
+        } catch (err) {
+          setStatus(err.message);
+        }
+      });
+      return;
+    }
+
+    if (action === "regenerate" && Number.isInteger(index)) {
+      const userMsg = [...state.messages.slice(0, index)]
+        .reverse()
+        .find((m) => m.role === "user");
+      if (!userMsg) return;
+      try {
+        const updated = await truncateSession(state.sessionId, index);
+        state.messages = updated.messages || [];
+        renderSessionMessages();
+        await sendPrompt(userMsg.content, { saveUserMessage: false });
+      } catch (err) {
+        setStatus(err.message);
+      }
+      return;
+    }
+
+    if (action === "branch") {
+      try {
+        const payload = messageId
+          ? { message_id: messageId }
+          : Number.isInteger(index)
+          ? { message_index: index }
+          : {};
+        const branched = await branchSession(state.sessionId, payload);
+        await refreshSessionList();
+        await loadSession(branched.id);
+      } catch (err) {
+        setStatus(err.message);
+      }
+    }
+  });
+
+  els.chatLog.addEventListener("change", async (e) => {
+    const sel = e.target.closest(".regen-model-select");
+    if (!sel || !sel.value || state.isStreaming) return;
+    const modelOverride = findModelByKey(sel.value);
+    sel.value = "";
+    if (!modelOverride) return;
+
+    const card = sel.closest(".msg");
+    const index = Number(card?.dataset.messageIndex);
+    if (!Number.isInteger(index)) return;
+    const userMsg = [...state.messages.slice(0, index)]
+      .reverse()
+      .find((m) => m.role === "user");
+    if (!userMsg) return;
+
+    try {
+      const updated = await truncateSession(state.sessionId, index);
+      state.messages = updated.messages || [];
+      renderSessionMessages();
+      await sendPrompt(userMsg.content, {
+        saveUserMessage: false,
+        modelOverride,
+      });
+    } catch (err) {
+      setStatus(err.message);
+    }
+  });
+
+  let searchTimer = null;
+  els.sessionSearch.addEventListener("input", () => {
+    state.sessionSearch = els.sessionSearch.value.trim();
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => refreshSessionList(state.sessionSearch), 180);
   });
 
   els.newChatBtn.addEventListener("click", () => {
-    state.sessionId = crypto.randomUUID ? crypto.randomUUID() : `sess-${Date.now()}`;
-    renderEmptyState(els.chatLog);
-    setStatus("Started new conversation");
+    if (!state.isStreaming) startNewChat();
   });
 
   els.modeSingleBtn.addEventListener("click", () => setMode("single"));
@@ -612,7 +916,17 @@ async function init() {
     setStatus(err.message);
   }
 
-  await Promise.all([refreshModels(false), refreshCapabilities(), checkLmStudioOnStartup()]);
+  await Promise.all([
+    refreshModels(false),
+    refreshCapabilities(),
+    checkLmStudioOnStartup(),
+    refreshSessionList(),
+  ]);
+
+  const savedSessionId = localStorage.getItem("agl_active_session");
+  if (savedSessionId && state.sessions.some((s) => s.id === savedSessionId)) {
+    await loadSession(savedSessionId);
+  }
 }
 
 init();

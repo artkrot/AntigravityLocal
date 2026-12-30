@@ -21,6 +21,12 @@ from antigravity_local.services.agent_manager import (
 )
 from antigravity_local.services.discovery import discover_models
 from antigravity_local.services.mcp_loader import build_sdk_mcp_servers
+from antigravity_local.services.session_store import (
+    ChatMessage,
+    append_message,
+    get_session,
+    validate_session_id,
+)
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
@@ -37,6 +43,7 @@ class ChatStreamRequest(BaseModel):
     workspace: str | None = Field(default=None)
     enabled_skills: list[str] = Field(default_factory=list)
     enabled_mcp_servers: list[str] = Field(default_factory=list)
+    save_user_message: bool = Field(default=True)
 
 
 class ChatStopRequest(BaseModel):
@@ -84,9 +91,51 @@ async def validate_orchestration(payload: OrchestrationConfig) -> dict:
     }
 
 
+def _prepare_turn_history(
+    payload: ChatStreamRequest,
+    *,
+    mode: str,
+    model: str | None,
+    provider: str | None,
+) -> tuple[list[dict[str, str]], str]:
+    """Load prior history and persist the incoming user message unless regenerating."""
+    existing = get_session(payload.session_id)
+    if not payload.save_user_message and existing and existing.messages:
+        if existing.messages[-1].role == "user":
+            prior = [
+                {"role": m.role, "content": m.content}
+                for m in existing.messages[:-1]
+            ]
+            return prior, existing.messages[-1].id
+
+    prior = (
+        [{"role": m.role, "content": m.content} for m in existing.messages]
+        if existing
+        else []
+    )
+    user_msg = ChatMessage(role="user", content=payload.message)
+    append_message(
+        payload.session_id,
+        user_msg,
+        model=model,
+        provider=provider,
+        mode="orchestration" if mode == "orchestration" else "single",
+        workspace=payload.workspace,
+    )
+    return prior, user_msg.id
+
+
 @router.post("/stream", response_model=None)
 async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONResponse:
     """Stream an agent chat turn over Server-Sent Events."""
+    try:
+        validate_session_id(payload.session_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
     settings = load_settings()
 
     if payload.orchestration and payload.orchestration.enabled:
@@ -101,9 +150,22 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
                 detail=str(exc),
             ) from exc
 
+        orch_model_label = " -> ".join(
+            f"{r.role}:{r.model}"
+            for r in payload.orchestration.roles
+            if r.model
+        ) or None
+        prior_history, user_msg_id = _prepare_turn_history(
+            payload,
+            mode="orchestration",
+            model=orch_model_label,
+            provider="orchestration",
+        )
         sdk_mcp_servers = build_sdk_mcp_servers(payload.enabled_mcp_servers)
 
         async def orch_generator() -> AsyncIterator[str]:
+            thought_chunks: list[str] = []
+            token_chunks: list[str] = []
             async for item in agent_manager.stream_orchestration(
                 session_id=payload.session_id,
                 message=payload.message,
@@ -112,8 +174,41 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
                 workspace=payload.workspace,
                 skills_paths=payload.enabled_skills or None,
                 mcp_servers=sdk_mcp_servers or None,
+                history=prior_history,
             ):
-                yield _format_sse(item["event"], item["data"])
+                ev = item["event"]
+                data = item["data"]
+                if ev == "thought":
+                    thought_chunks.append(data.get("text", ""))
+                elif ev == "token":
+                    token_chunks.append(data.get("text", ""))
+                elif ev == "done" or (ev == "stopped" and token_chunks):
+                    assistant_msg = ChatMessage(
+                        role="assistant",
+                        content="".join(token_chunks),
+                        thoughts="".join(thought_chunks) or None,
+                        model=orch_model_label,
+                        provider="orchestration",
+                    )
+                    saved = append_message(
+                        payload.session_id,
+                        assistant_msg,
+                        auto_title=False,
+                        model=orch_model_label,
+                        provider="orchestration",
+                        mode="orchestration",
+                        workspace=payload.workspace,
+                    )
+                    yield _format_sse(
+                        "session",
+                        {
+                            "session_id": saved.id,
+                            "title": saved.title,
+                            "user_message_id": user_msg_id,
+                            "assistant_message_id": assistant_msg.id,
+                        },
+                    )
+                yield _format_sse(ev, data)
 
         return StreamingResponse(
             orch_generator(),
@@ -143,9 +238,17 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
             detail=str(exc),
         ) from exc
 
+    prior_history, user_msg_id = _prepare_turn_history(
+        payload,
+        mode="single",
+        model=target_model,
+        provider=target_provider,
+    )
     sdk_mcp_servers = build_sdk_mcp_servers(payload.enabled_mcp_servers)
 
     async def event_generator() -> AsyncIterator[str]:
+        thought_chunks: list[str] = []
+        token_chunks: list[str] = []
         async for item in agent_manager.stream_chat(
             session_id=payload.session_id,
             message=payload.message,
@@ -156,8 +259,42 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
             workspace=payload.workspace,
             skills_paths=payload.enabled_skills or None,
             mcp_servers=sdk_mcp_servers or None,
+            history=prior_history,
+            mcp_server_names=payload.enabled_mcp_servers or None,
         ):
-            yield _format_sse(item["event"], item["data"])
+            ev = item["event"]
+            data = item["data"]
+            if ev == "thought":
+                thought_chunks.append(data.get("text", ""))
+            elif ev == "token":
+                token_chunks.append(data.get("text", ""))
+            elif ev == "done" or (ev == "stopped" and token_chunks):
+                assistant_msg = ChatMessage(
+                    role="assistant",
+                    content="".join(token_chunks),
+                    thoughts="".join(thought_chunks) or None,
+                    model=target_model,
+                    provider=target_provider,
+                )
+                saved = append_message(
+                    payload.session_id,
+                    assistant_msg,
+                    auto_title=False,
+                    model=target_model,
+                    provider=target_provider,
+                    mode="single",
+                    workspace=payload.workspace,
+                )
+                yield _format_sse(
+                    "session",
+                    {
+                        "session_id": saved.id,
+                        "title": saved.title,
+                        "user_message_id": user_msg_id,
+                        "assistant_message_id": assistant_msg.id,
+                    },
+                )
+            yield _format_sse(ev, data)
 
     return StreamingResponse(
         event_generator(),

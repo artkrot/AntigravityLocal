@@ -65,27 +65,73 @@ export function renderEmptyState(container) {
   `;
 }
 
-export function appendUserMessage(container, text) {
+export function appendUserMessage(container, text, meta = {}) {
   const empty = container.querySelector(".empty-state");
   if (empty) empty.remove();
 
   const card = document.createElement("div");
   card.className = "msg msg-user";
-  card.innerHTML = `<div class="msg-role">You</div><div class="msg-body"></div>`;
+  if (meta.id) card.dataset.messageId = meta.id;
+  if (meta.index !== undefined && meta.index !== null) {
+    card.dataset.messageIndex = String(meta.index);
+  }
+  card.dataset.rawText = text;
+
+  card.innerHTML = `
+    <div class="msg-header">
+      <div class="msg-role">You</div>
+      <div class="msg-actions">
+        <button type="button" class="msg-action-btn" data-action="edit" title="Edit and resend from here">Edit</button>
+        <button type="button" class="msg-action-btn" data-action="branch" title="Branch conversation from here">Branch</button>
+      </div>
+    </div>
+    <div class="msg-body"></div>
+  `;
   card.querySelector(".msg-body").innerHTML = renderMarkdown(text);
   container.appendChild(card);
   container.scrollTop = container.scrollHeight;
   return card;
 }
 
-export function createAssistantMessage(container) {
+function buildRegenModelOptions(models = []) {
+  const opts = ['<option value="">Regenerate with…</option>'];
+  for (const m of models) {
+    const key = escapeHtml(`${m.provider}::${m.id}`);
+    const label = escapeHtml(`[${m.provider}] ${m.display_name || m.id}`);
+    opts.push(`<option value="${key}">${label}</option>`);
+  }
+  return opts.join("");
+}
+
+function formatModelTag(provider, model) {
+  if (!model && !provider) return "";
+  const label = [provider, model].filter(Boolean).join(":");
+  return `<span class="msg-model-tag">${escapeHtml(label)}</span>`;
+}
+
+export function createAssistantMessage(container, meta = {}) {
   const empty = container.querySelector(".empty-state");
   if (empty) empty.remove();
 
   const card = document.createElement("div");
   card.className = "msg msg-assistant";
+  if (meta.id) card.dataset.messageId = meta.id;
+  if (meta.index !== undefined && meta.index !== null) {
+    card.dataset.messageIndex = String(meta.index);
+  }
+
+  const modelTagHtml = formatModelTag(meta.provider, meta.model);
+  const regenOptionsHtml = buildRegenModelOptions(meta.models || []);
+
   card.innerHTML = `
-    <div class="msg-role">Assistant</div>
+    <div class="msg-header">
+      <div class="msg-role">Assistant ${modelTagHtml}</div>
+      <div class="msg-actions">
+        <button type="button" class="msg-action-btn" data-action="regenerate" title="Regenerate response">Regenerate</button>
+        <select class="regen-model-select" aria-label="Regenerate with another model">${regenOptionsHtml}</select>
+        <button type="button" class="msg-action-btn" data-action="branch" title="Branch conversation from here">Branch</button>
+      </div>
+    </div>
     <details class="thoughts-box hidden">
       <summary>Thinking / Reasoning</summary>
       <div class="thoughts-content"></div>
@@ -103,6 +149,13 @@ export function createAssistantMessage(container) {
   let answerText = "";
 
   return {
+    card,
+    setMeta({ id, index } = {}) {
+      if (id) card.dataset.messageId = id;
+      if (index !== undefined && index !== null) {
+        card.dataset.messageIndex = String(index);
+      }
+    },
     appendThought(chunk) {
       thoughtText += chunk;
       thoughtsBox.classList.remove("hidden");
@@ -125,5 +178,69 @@ export function createAssistantMessage(container) {
     getAnswerText() {
       return answerText;
     },
+    getThoughtText() {
+      return thoughtText;
+    },
   };
+}
+
+export function renderSavedAssistantMessage(container, msg, index, models = []) {
+  const controller = createAssistantMessage(container, {
+    id: msg.id,
+    index,
+    model: msg.model,
+    provider: msg.provider,
+    models,
+  });
+  if (msg.thoughts) {
+    controller.appendThought(msg.thoughts);
+  }
+  if (msg.content) {
+    controller.appendToken(msg.content);
+  } else {
+    controller.finalize("(empty response)");
+  }
+  return controller;
+}
+
+export function openInlineEdit(card, onSave) {
+  const bodyEl = card.querySelector(".msg-body");
+  if (!bodyEl || card.querySelector(".inline-edit-box")) return;
+
+  const originalText = card.dataset.rawText || "";
+  const box = document.createElement("div");
+  box.className = "inline-edit-box";
+
+  const textarea = document.createElement("textarea");
+  textarea.className = "inline-edit-textarea";
+  textarea.value = originalText;
+
+  const actions = document.createElement("div");
+  actions.className = "inline-edit-actions";
+
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "btn small-btn";
+  cancelBtn.textContent = "Cancel";
+
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button";
+  saveBtn.className = "btn primary small-btn";
+  saveBtn.textContent = "Save & Resend";
+
+  cancelBtn.addEventListener("click", () => {
+    bodyEl.innerHTML = renderMarkdown(originalText);
+  });
+
+  saveBtn.addEventListener("click", async () => {
+    const nextText = textarea.value.trim();
+    if (!nextText) return;
+    await onSave(nextText);
+  });
+
+  actions.append(cancelBtn, saveBtn);
+  box.append(textarea, actions);
+  bodyEl.innerHTML = "";
+  bodyEl.appendChild(box);
+  textarea.focus();
 }
