@@ -1,13 +1,58 @@
 # Antigravity Local
 
-An unofficial, local-first Web UI built on top of the official [`google-antigravity`](https://github.com/google-antigravity/antigravity-sdk-python) Python SDK.
+An unofficial, local-first Web UI and backend built on the official [`google-antigravity`](https://github.com/google-antigravity/antigravity-sdk-python) Python SDK.
 
-> **Status:** Initial repository setup — MVP planned. See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for the full architecture and implementation roadmap.
+See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for the full architecture and design details.
 
-## Goals
+## Key Features
 
-- **Unified Model Dropdown:** Auto-discovers locally loaded models from **LM Studio** (`http://localhost:1234/v1`) and **Ollama** (`http://localhost:11434/v1`), with optional support for **Google Gemini** via a `GEMINI_API_KEY` or local `agy` CLI detection for Google AI Pro users.
-- **100% Local Privacy Mode:** When a local model is selected, prompts and workspace context stay strictly on `127.0.0.1` and never leave your machine—with a clear privacy badge and a **Local-Only** lock toggle that blocks all cloud calls.
-- **Real Antigravity Agent Capabilities:** Select a local workspace folder, load existing Antigravity `SKILL.md` skills and MCP servers, and stream responses, thinking/reasoning, and tool-call activity in real time.
-- **Local-Model Optimized:** Automatically applies the SDK's `.lightweight()` preset to local models so smaller context windows (7B–32B+) run reliably.
-- **Zero-Friction Setup:** Clone, install with `uv` or `pip`, and launch locally in your browser.
+- **Unified Model Dropdown:** Auto-discovers locally loaded models from **LM Studio** (`http://localhost:1234/v1`) and **Ollama** (`http://localhost:11434/v1`), with optional support for **Google Gemini** (`GEMINI_API_KEY`) and local **`agy` CLI** detection when unlocked.
+- **Hybrid Orchestration Mode:** Switch between **Single Model** and **Orchestration Mode** to combine local and Google models in the same workflow (e.g., Gemini as Planner + LM Studio/Ollama as Executor). Whenever Orchestration Mode is enabled without assigned role models, the UI and backend prompt you to choose which model powers each role before running.
+- **3-State Privacy Badge & Server-Enforced Local-Only Lock:** Displays `Local Only — 127.0.0.1`, `Hybrid — Local + Cloud`, or `Cloud`. When **Local-Only Lock** is enabled (default), the backend rejects any cloud provider or non-loopback URL with `403 Forbidden`.
+- **Workspace, `SKILL.md` & MCP Integration:** Select a local workspace folder, discover `SKILL.md` skills and MCP servers (`stdio` / Streamable `http`), and toggle them per session.
+- **Local-Model Optimized:** Automatically applies the SDK's `.lightweight()` preset to local OpenAI-compatible models.
+
+## Quick Start
+
+### Prerequisites
+- Python 3.11+ and [`uv`](https://docs.astral.sh/uv/) (or `pip`)
+- At least one local model server running, such as **LM Studio** or **Ollama**
+
+### Run on Windows (One-Click)
+Double-click [`antigravity_local_start.bat`](./antigravity_local_start.bat) or run it from PowerShell:
+```powershell
+.\antigravity_local_start.bat
+```
+This starts the FastAPI server and opens `http://127.0.0.1:8765` in your default browser.
+
+### Run via CLI
+```bash
+uv sync
+uv run antigravity-local --open
+```
+
+Optional flags:
+- `--host 127.0.0.1`
+- `--port 8765`
+- `--open` (opens the Web UI in your default browser)
+- `--reload` (development auto-reload)
+
+## Configuration
+
+Settings are stored locally in `~/.antigravity-local/settings.json` (override the directory with `ANTIGRAVITY_LOCAL_CONFIG_DIR`):
+- `lmstudio_url` (default `http://localhost:1234/v1`)
+- `ollama_url` (default `http://localhost:11434/v1`)
+- `local_only_lock` (default `true`)
+- `use_lightweight_preset` (default `true`)
+- `gemini_api_key` (optional, stored locally; or set `GEMINI_API_KEY` in your environment)
+
+## Development & Testing
+
+```bash
+uv sync --extra dev
+uv run pytest -v
+```
+
+## License
+
+[MIT](./LICENSE)
