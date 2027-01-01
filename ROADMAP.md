@@ -11,14 +11,9 @@ Each feature section below is scoped for its own dedicated implementation sessio
 6. **Commit & Merge** — Commit all changes on the feature branch, switch back to `master`, and merge the feature branch into `master`.
 7. **Delete Implemented Branch** — Delete the merged feature branch (`git branch -d feat/<feature-slug>`).
 
-Suggested order: 4 → 5, then the rest by preference.
+Suggested order: 5, then the rest by preference.
 
 ---
-
-## 4. Context Compaction & Project Memory
-- Automatic summarization/compaction when the context window fills up.
-- Per-workspace project memory files (`AGENTS.md` / rules) loaded automatically.
-- RAG over workspace files using local embedding models (LM Studio / Ollama).
 
 ## 5. SQLite Session Storage & Search
 - Migrate sessions from per-file JSON to SQLite with FTS5 (fast full-text search, atomic writes, migration path). If JSON stays, write atomically and add an index.

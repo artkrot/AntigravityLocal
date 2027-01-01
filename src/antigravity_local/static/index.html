@@ -32,6 +32,14 @@
         </label>
         <select id="recent-workspaces-select" aria-label="Recent workspaces"></select>
         <p id="workspace-status" class="muted small"></p>
+        <p id="workspace-memory-status" class="muted small"></p>
+        <div class="workspace-row" style="margin-top:4px;align-items:center;">
+          <label class="lock-toggle" title="Retrieve relevant workspace code snippets via local embeddings">
+            <input id="rag-toggle" type="checkbox" />
+            <span>Workspace RAG</span>
+          </label>
+          <button id="index-rag-btn" class="btn small-btn" type="button" title="Build local RAG index for workspace">Index RAG</button>
+        </div>
       </section>
 
       <section aria-label="Workspace changes">
@@ -120,6 +128,7 @@
           <span>Tool Approval</span>
         </label>
 
+        <button id="compact-session-btn" class="btn small-btn" type="button" title="Compact older conversation turns into a summary">Compact</button>
         <button id="session-params-btn" class="btn small-btn" type="button" title="Per-session system prompt, temperature &amp; max tokens">Params</button>
         <button id="open-templates-btn" class="btn small-btn" type="button" title="Prompt templates &amp; /slash commands">Templates</button>
         <button id="theme-toggle-btn" class="btn icon small-btn" type="button" title="Toggle Light / Dark Theme">☀</button>

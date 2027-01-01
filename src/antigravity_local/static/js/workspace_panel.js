@@ -11,6 +11,8 @@ import {
   fetchCheckpoints,
   fetchWorkspaceCapabilities,
   fetchWorkspaceFiles,
+  fetchWorkspaceMemory,
+  indexWorkspaceRag,
   restoreCheckpoint,
   revertGitFile,
   startComfyUi,
@@ -716,7 +718,7 @@ export async function handleRevertFile(relPath) {
       els.diffModal.classList.add("hidden");
       state.activeDiffPath = null;
     }
-    await refreshGitChanges();
+    await Promise.all([refreshGitChanges(), refreshWorkspaceMemory()]);
     setStatus(`Reverted ${relPath}`);
   } catch (err) {
     setStatus(err.message);
@@ -771,6 +773,42 @@ export async function refreshCheckpoints() {
   }
 }
 
+export async function refreshWorkspaceMemory() {
+  const ws = els.workspaceInput.value.trim();
+  if (!els.workspaceMemoryStatus) return;
+  if (!ws) {
+    els.workspaceMemoryStatus.textContent = "";
+    return;
+  }
+  try {
+    const mem = await fetchWorkspaceMemory(ws);
+    const sources = mem.sources || [];
+    els.workspaceMemoryStatus.textContent = sources.length
+      ? `Memory: ${sources.map((s) => s.path).join(", ")}`
+      : "Memory: no AGENTS.md or rules found";
+  } catch {
+    els.workspaceMemoryStatus.textContent = "";
+  }
+}
+
+export async function handleIndexWorkspaceRag() {
+  const ws = els.workspaceInput.value.trim();
+  if (!ws) {
+    setStatus("Set a workspace folder before indexing RAG.");
+    return;
+  }
+  if (els.indexRagBtn) els.indexRagBtn.disabled = true;
+  setStatus("Indexing workspace for local RAG…");
+  try {
+    const res = await indexWorkspaceRag(ws);
+    setStatus(`Indexed ${res.total_chunks} chunks (${res.backend})`);
+  } catch (err) {
+    setStatus(err.message);
+  } finally {
+    if (els.indexRagBtn) els.indexRagBtn.disabled = false;
+  }
+}
+
 export async function refreshCapabilities() {
   const ws = els.workspaceInput.value.trim();
   if (ws) {
@@ -791,5 +829,5 @@ export async function refreshCapabilities() {
   } catch (err) {
     setStatus(err.message);
   }
-  await refreshGitChanges();
+  await Promise.all([refreshGitChanges(), refreshWorkspaceMemory()]);
 }

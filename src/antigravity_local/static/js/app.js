@@ -2,6 +2,7 @@
 
 import {
   branchSession,
+  compactSession,
   deleteOrchestrationPreset,
   fetchSettings,
   pullOllamaModel,
@@ -61,6 +62,7 @@ import {
   addFileAttachment,
   closeAtMenu,
   handleAtFileInput,
+  handleIndexWorkspaceRag,
   handleRevertFile,
   handleStartComfyUi,
   loadFolderBrowser,
@@ -165,6 +167,7 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
       system_prompt: state.sessionParams.system_prompt,
       temperature: state.sessionParams.temperature,
       max_tokens: state.sessionParams.max_tokens,
+      use_workspace_rag: Boolean(els.ragToggle?.checked),
     };
   }
 
@@ -381,6 +384,11 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
           applyFinalTelemetry(data);
           assistant.setTelemetry(data);
         },
+        onContextCompacted: (meta) => {
+          setStatus(
+            `Context compacted: condensed ${meta.condensed_turns} earlier turn(s), kept ${meta.kept_recent} recent.`
+          );
+        },
         onHeartbeat: (data) => {
           updateElapsedStatus(data?.elapsed_ms);
         },
@@ -490,6 +498,21 @@ async function init() {
 
   els.refreshGitBtn?.addEventListener("click", refreshGitChanges);
   els.refreshCheckpointsBtn?.addEventListener("click", refreshCheckpoints);
+  els.indexRagBtn?.addEventListener("click", handleIndexWorkspaceRag);
+  els.compactSessionBtn?.addEventListener("click", async () => {
+    if (!state.sessionId || state.isStreaming) return;
+    try {
+      const res = await compactSession(state.sessionId);
+      if (res.compacted) {
+        await loadSession(state.sessionId);
+        setStatus(`Compacted ${res.condensed_turns} earlier turn(s).`);
+      } else {
+        setStatus("Conversation is already compact.");
+      }
+    } catch (err) {
+      setStatus(err.message);
+    }
+  });
   els.diffCloseBtn?.addEventListener("click", () => {
     els.diffModal.classList.add("hidden");
     state.activeDiffPath = null;

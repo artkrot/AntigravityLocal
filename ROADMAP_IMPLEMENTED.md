@@ -8,6 +8,7 @@
 
 | Date | Release | Feature | Commit |
 |---|---|---|---|
+| 2027-01-01 | 0.2.0+ | Context compaction & project memory: automatic context-window compaction + manual `/compact`, per-workspace `AGENTS.md`/rules auto-loading, and local workspace RAG via LM Studio/Ollama embeddings with lexical fallback | `feat/context-compaction-project-memory` |
 | 2027-01-01 | 0.2.0+ | Checkpoints, undo & diff review: pre-edit file snapshots with one-click rollback, per-hunk unified diff preview and selective hunk apply in tool approvals and workspace API | `feat/checkpoints-undo-diff-review` |
 | 2027-01-01 | 0.2.0+ | Code quality, CI & maintainability: modularized `agent_manager` and `app.js` ES modules, narrowed exception handlers + logging, added `ruff`, `mypy`, `.pre-commit-config.yaml`, GitHub Actions CI, `CHANGELOG.md`, updated `PROJECT_PLAN.md` | `feat/code-quality-ci-maintainability` |
 | 2027-01-01 | 0.2.0+ | Localhost security hardening: TrustedHost/Origin checks, per-launch bearer token, OS keyring/Credential Manager secret store, sanitized settings API, tool approval default on, `--allow-non-loopback` CLI guard, portable build exclusions | `feat/localhost-security-hardening` |
@@ -69,6 +70,8 @@
 
 ### Prompting & UI
 - Per-session system prompt, temperature, max tokens.
+- Automatic context compaction when conversation history nears the context window, plus manual **Compact** endpoint/button.
+- Per-workspace project memory (`AGENTS.md`, `CLAUDE.md`, `.antigravity/rules/*.md`) loaded automatically into chat turns, plus local workspace RAG (`services/workspace_rag.py`) using LM Studio / Ollama embeddings with lexical fallback.
 - 6 built-in slash templates plus custom saved templates with autocomplete.
 - XSS-safe markdown (GFM tables, lists, task lists, blockquotes, syntax highlighting, copy buttons).
 - Light/dark theme; `Ctrl+K`, `Ctrl+Shift+N`, `Esc` shortcuts; SSE heartbeats; performance optimizations.
