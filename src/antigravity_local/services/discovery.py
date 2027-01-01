@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import shutil
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ from antigravity_local.config import (
 DISCOVERY_TIMEOUT_SECONDS = 1.5
 GEMINI_DISCOVERY_TIMEOUT_SECONDS = 3.0
 GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+logger = logging.getLogger(__name__)
 
 
 class ModelInfo(BaseModel):
@@ -103,7 +105,8 @@ async def _probe_lmstudio(
         resp.raise_for_status()
         models = _parse_openai_models(resp.json(), "lmstudio", base_url)
         return models, ProviderStatus(provider="lmstudio", online=True, base_url=base_url)
-    except Exception as exc:
+    except (httpx.HTTPError, ValueError, OSError, TimeoutError) as exc:
+        logger.debug("LM Studio probe failed at %s: %s", base_url, exc)
         return [], ProviderStatus(
             provider="lmstudio",
             online=False,
@@ -136,7 +139,7 @@ async def _probe_ollama(
             base_url=base_url,
             error=str(conn_exc),
         )
-    except Exception as first_exc:
+    except (httpx.HTTPError, ValueError, OSError, TimeoutError) as first_exc:
         # Fallback to Ollama's native /api/tags endpoint
         root_url = _ollama_root_url(base_url)
         try:
@@ -155,7 +158,8 @@ async def _probe_ollama(
                 if item.get("name")
             ]
             return models, ProviderStatus(provider="ollama", online=True, base_url=base_url)
-        except Exception:
+        except (httpx.HTTPError, ValueError, OSError, TimeoutError) as tags_exc:
+            logger.debug("Ollama /api/tags fallback failed at %s: %s", root_url, tags_exc)
             return [], ProviderStatus(
                 provider="ollama",
                 online=False,
@@ -214,7 +218,8 @@ async def _probe_agy() -> tuple[list[ModelInfo], ProviderStatus]:
             online=False,
             error=stderr_text or "No models returned by agy models",
         )
-    except Exception as exc:
+    except (OSError, TimeoutError, ValueError) as exc:
+        logger.debug("agy models probe failed: %s", exc)
         return [], ProviderStatus(provider="agy", online=False, error=str(exc))
 
 
@@ -254,7 +259,8 @@ async def _probe_custom_endpoint(
             online=True,
             base_url=base_url,
         )
-    except Exception as exc:
+    except (httpx.HTTPError, ValueError, OSError, TimeoutError) as exc:
+        logger.debug("Custom endpoint probe failed for %s: %s", base_url, exc)
         return [], ProviderStatus(
             provider=provider_id,
             online=False,
@@ -379,7 +385,8 @@ async def _probe_gemini(
             online=True,
             error="No generateContent Gemini models returned; using defaults",
         )
-    except Exception as exc:
+    except (httpx.HTTPError, ValueError, OSError, TimeoutError) as exc:
+        logger.warning("Gemini model discovery failed, using defaults: %s", exc)
         return _default_gemini_models(), ProviderStatus(
             provider="gemini",
             online=True,

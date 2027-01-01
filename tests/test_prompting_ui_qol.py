@@ -185,7 +185,8 @@ def test_static_ui_qol_assets_present() -> None:
     assert "blockquote" in chat_js
     assert "md-table-wrap" in chat_js
 
-    app_js = client.get("/js/app.js").text
-    assert "openQuickModelSwitcher" in app_js
-    assert "Escape" in app_js
-    assert "antigravity_theme" in app_js
+    assert client.get("/js/app.js").status_code == 200
+    models_js = client.get("/js/models_panel.js").text
+    assert "openQuickModelSwitcher" in models_js
+    assert "Escape" in client.get("/js/app.js").text
+    assert "antigravity_theme" in client.get("/js/app.js").text

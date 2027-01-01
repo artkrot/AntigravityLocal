@@ -283,11 +283,14 @@ def test_static_multimedia_comfyui_ui_assets_present() -> None:
 
     app_js_resp = client.get("/js/app.js")
     assert app_js_resp.headers.get("cache-control") == "no-cache"
-    app_js = app_js_resp.text
-    assert "applyCapabilityBundle" in app_js
-    assert "syncComfyUiStatus" in app_js
-    assert "onHeartbeat" in app_js
-    assert "filterAndSortCapabilities" in app_js
-    assert "compareAlpha" in app_js
-    assert "cap-item-checked" in app_js
-    assert 'addEventListener("search"' in app_js
+    ws_js_resp = client.get("/js/workspace_panel.js")
+    assert ws_js_resp.status_code == 200
+    assert ws_js_resp.headers.get("cache-control") == "no-cache"
+    ws_js = ws_js_resp.text
+    assert "applyCapabilityBundle" in ws_js
+    assert "syncComfyUiStatus" in ws_js
+    assert "onHeartbeat" in app_js_resp.text
+    assert "filterAndSortCapabilities" in ws_js
+    assert "compareAlpha" in client.get("/js/state.js").text
+    assert "cap-item-checked" in ws_js
+    assert 'addEventListener("search"' in app_js_resp.text

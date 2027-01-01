@@ -76,7 +76,7 @@ async def test_stream_chat_emits_tool_start_and_tool_end(
             self.config = config
             self.hooks = list(getattr(config, "hooks", None) or [])
 
-        async def __aenter__(self) -> "FakeAgent":
+        async def __aenter__(self) -> FakeAgent:
             return self
 
         async def __aexit__(self, *args: Any) -> None:
@@ -156,7 +156,7 @@ async def test_stream_chat_approval_gate_approve_and_deny(
         def __init__(self, config: Any) -> None:
             self.hooks = list(getattr(config, "hooks", None) or [])
 
-        async def __aenter__(self) -> "FakeAgent":
+        async def __aenter__(self) -> FakeAgent:
             return self
 
         async def __aexit__(self, *args: Any) -> None:
@@ -252,7 +252,7 @@ async def test_stop_while_awaiting_approval_cleans_up_pending(
         def __init__(self, config: Any) -> None:
             self.hooks = list(getattr(config, "hooks", None) or [])
 
-        async def __aenter__(self) -> "FakeAgent":
+        async def __aenter__(self) -> FakeAgent:
             return self
 
         async def __aexit__(self, *args: Any) -> None:
@@ -319,7 +319,7 @@ async def test_stream_orchestration_emits_role_tagged_tool_events(
         def __init__(self, config: Any) -> None:
             self.hooks = list(getattr(config, "hooks", None) or [])
 
-        async def __aenter__(self) -> "FakeAgent":
+        async def __aenter__(self) -> FakeAgent:
             return self
 
         async def __aexit__(self, *args: Any) -> None:

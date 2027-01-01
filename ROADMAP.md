@@ -11,17 +11,9 @@ Each feature section below is scoped for its own dedicated implementation sessio
 6. **Commit & Merge** — Commit all changes on the feature branch, switch back to `master`, and merge the feature branch into `master`.
 7. **Delete Implemented Branch** — Delete the merged feature branch (`git branch -d feat/<feature-slug>`).
 
-Suggested order: 2 → 3 → 4 → 5, then the rest by preference.
+Suggested order: 3 → 4 → 5, then the rest by preference.
 
 ---
-
-## 2. Code Quality, CI & Maintainability
-- Split `agent_manager.py` (~1,500 lines) into provider configs, orchestration, tool hooks, and streaming modules.
-- Split `app.js` (~2,800 lines) into ES modules per panel (models, sessions, workspace, orchestration, settings).
-- Narrow broad `except Exception` blocks (`agent_manager`, `discovery`, `models`) and log errors.
-- Add `ruff`, `mypy`/pyright, and a pre-commit config.
-- Add GitHub Actions CI (Windows + Linux): pytest, lint, portable build.
-- Fix mojibake in README and other docs (read and write as UTF-8); update `PROJECT_PLAN.md`; add a `CHANGELOG.md`.
 
 ## 3. Checkpoints, Undo & Diff Review
 - Snapshot files before each agent edit, with one-click rollback (git stash or shadow copies).
