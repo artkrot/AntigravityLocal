@@ -11,6 +11,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from antigravity_local.services.agent_manager import agent_manager
+from antigravity_local.services.checkpoints import clear_session_checkpoints
 from antigravity_local.services.session_store import (
     SessionRecord,
     branch_session,
@@ -140,6 +141,7 @@ async def api_delete_session(session_id: str) -> dict:
     """Delete a saved session and close any active in-memory agent."""
     safe_id = _validate_id_or_400(session_id)
     await agent_manager.reset_session(safe_id)
+    clear_session_checkpoints(safe_id)
     deleted = await asyncio.to_thread(delete_session, safe_id)
     if not deleted:
         raise HTTPException(

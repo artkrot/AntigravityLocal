@@ -8,6 +8,7 @@
 
 | Date | Release | Feature | Commit |
 |---|---|---|---|
+| 2027-01-01 | 0.2.0+ | Checkpoints, undo & diff review: pre-edit file snapshots with one-click rollback, per-hunk unified diff preview and selective hunk apply in tool approvals and workspace API | `feat/checkpoints-undo-diff-review` |
 | 2027-01-01 | 0.2.0+ | Code quality, CI & maintainability: modularized `agent_manager` and `app.js` ES modules, narrowed exception handlers + logging, added `ruff`, `mypy`, `.pre-commit-config.yaml`, GitHub Actions CI, `CHANGELOG.md`, updated `PROJECT_PLAN.md` | `feat/code-quality-ci-maintainability` |
 | 2027-01-01 | 0.2.0+ | Localhost security hardening: TrustedHost/Origin checks, per-launch bearer token, OS keyring/Credential Manager secret store, sanitized settings API, tool approval default on, `--allow-non-loopback` CLI guard, portable build exclusions | `feat/localhost-security-hardening` |
 | 2027-01-01 | 0.2.0+ | Performance: UI and event-loop optimizations; fixes for skills/MCP filtering, pinning, alphabetical sorting | `25a90d4` |
@@ -59,6 +60,8 @@
 - Folder browser, recent workspaces, `SKILL.md` and MCP discovery/toggles, capability bundles.
 - `@file` autocomplete, file/image attachments (click, drag-drop, paste), inline media previews.
 - Git Changes panel with unified diffs and per-file revert.
+- Pre-edit file checkpoints (`services/checkpoints.py`) with sidebar one-click Undo rollback and checkpoint diff view.
+- Per-hunk unified diff review (`services/diff_review.py`) in tool approval cards and workspace API, allowing selective accept/reject of individual hunks before writes are applied.
 - ComfyUI quick-start control.
 
 ### Telemetry

@@ -11,13 +11,9 @@ Each feature section below is scoped for its own dedicated implementation sessio
 6. **Commit & Merge** — Commit all changes on the feature branch, switch back to `master`, and merge the feature branch into `master`.
 7. **Delete Implemented Branch** — Delete the merged feature branch (`git branch -d feat/<feature-slug>`).
 
-Suggested order: 3 → 4 → 5, then the rest by preference.
+Suggested order: 4 → 5, then the rest by preference.
 
 ---
-
-## 3. Checkpoints, Undo & Diff Review
-- Snapshot files before each agent edit, with one-click rollback (git stash or shadow copies).
-- Per-hunk accept/reject of file writes before they are applied.
 
 ## 4. Context Compaction & Project Memory
 - Automatic summarization/compaction when the context window fills up.

@@ -14,7 +14,7 @@ import {
 } from './chat.js';
 import { els, findModelByKey, newSessionId, setStatus, state } from './state.js';
 import { syncSingleModePrivacyBadge } from './models_panel.js';
-import { refreshCapabilities } from './workspace_panel.js';
+import { refreshCapabilities, refreshCheckpoints } from './workspace_panel.js';
 
 export async function refreshSessionList(query = state.sessionSearch) {
   try {
@@ -172,6 +172,7 @@ export async function loadSession(sessionId) {
       max_tokens: session.max_tokens ?? null,
     };
     syncSessionParamsUI();
+    await refreshCheckpoints();
     setStatus(`Loaded: ${session.title}`);
   } catch (err) {
     setStatus(err.message);
@@ -203,5 +204,6 @@ export function startNewChat() {
   localStorage.removeItem("agl_active_session");
   renderEmptyState(els.chatLog);
   renderSessionList();
+  refreshCheckpoints();
   setStatus("Started new conversation");
 }

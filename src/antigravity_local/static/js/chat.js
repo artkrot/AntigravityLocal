@@ -710,27 +710,102 @@ export function createAssistantMessage(container, meta = {}) {
 
       const bar = entry.el.querySelector(".tool-approval-bar");
       bar.classList.remove("hidden");
-      bar.innerHTML = `
-        <span class="tool-approval-prompt">Approval required before running this tool.</span>
-        <div class="tool-approval-actions">
-          <button type="button" class="btn small-btn tool-approve-btn">Approve</button>
-          <button type="button" class="btn small-btn tool-deny-btn">Deny</button>
-        </div>
-      `;
+      const hunks = data.diff_review?.hunks || [];
+      if (hunks.length > 0) {
+        bar.innerHTML = "";
+        const promptSpan = document.createElement("span");
+        promptSpan.className = "tool-approval-prompt";
+        promptSpan.textContent = `Review diff for ${data.diff_review.path} (${hunks.length} hunk${hunks.length === 1 ? "" : "s"}):`;
 
-      const approveBtn = bar.querySelector(".tool-approve-btn");
-      const denyBtn = bar.querySelector(".tool-deny-btn");
-      const handleChoice = async (approved) => {
-        approveBtn.disabled = true;
-        denyBtn.disabled = true;
-        const ok = await onDecision(approved);
-        if (ok === false) {
-          approveBtn.disabled = false;
-          denyBtn.disabled = false;
+        const reviewBox = document.createElement("div");
+        reviewBox.className = "hunk-review";
+        const checkboxes = [];
+        for (const h of hunks) {
+          const item = document.createElement("div");
+          item.className = "hunk-item";
+          const hdr = document.createElement("label");
+          hdr.className = "hunk-header";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = true;
+          cb.dataset.hunkId = String(h.id);
+          checkboxes.push(cb);
+          const hdrText = document.createElement("span");
+          hdrText.textContent = h.header;
+          hdr.append(cb, hdrText);
+
+          const pre = document.createElement("pre");
+          pre.className = "hunk-lines";
+          for (const line of h.lines || []) {
+            const div = document.createElement("div");
+            if (line.startsWith("+")) div.className = "hunk-line-add";
+            else if (line.startsWith("-")) div.className = "hunk-line-del";
+            div.textContent = line;
+            pre.appendChild(div);
+          }
+          item.append(hdr, pre);
+          reviewBox.appendChild(item);
         }
-      };
-      approveBtn.addEventListener("click", () => handleChoice(true));
-      denyBtn.addEventListener("click", () => handleChoice(false));
+
+        const actions = document.createElement("div");
+        actions.className = "tool-approval-actions";
+        const applyBtn = document.createElement("button");
+        applyBtn.type = "button";
+        applyBtn.className = "btn small-btn primary tool-approve-btn";
+        applyBtn.textContent = "Apply Selected";
+        const allBtn = document.createElement("button");
+        allBtn.type = "button";
+        allBtn.className = "btn small-btn tool-approve-all-btn";
+        allBtn.textContent = "Approve All";
+        const denyBtn = document.createElement("button");
+        denyBtn.type = "button";
+        denyBtn.className = "btn small-btn tool-deny-btn";
+        denyBtn.textContent = "Deny";
+
+        const setDisabled = (val) => {
+          applyBtn.disabled = val;
+          allBtn.disabled = val;
+          denyBtn.disabled = val;
+        };
+        const submitChoice = async (approved, acceptedIds) => {
+          setDisabled(true);
+          const ok = await onDecision(approved, acceptedIds);
+          if (ok === false) setDisabled(false);
+        };
+        applyBtn.addEventListener("click", () => {
+          const selected = checkboxes
+            .filter((cb) => cb.checked)
+            .map((cb) => Number(cb.dataset.hunkId));
+          submitChoice(true, selected);
+        });
+        allBtn.addEventListener("click", () => submitChoice(true, null));
+        denyBtn.addEventListener("click", () => submitChoice(false, null));
+
+        actions.append(applyBtn, allBtn, denyBtn);
+        bar.append(promptSpan, reviewBox, actions);
+      } else {
+        bar.innerHTML = `
+          <span class="tool-approval-prompt">Approval required before running this tool.</span>
+          <div class="tool-approval-actions">
+            <button type="button" class="btn small-btn tool-approve-btn">Approve</button>
+            <button type="button" class="btn small-btn tool-deny-btn">Deny</button>
+          </div>
+        `;
+
+        const approveBtn = bar.querySelector(".tool-approve-btn");
+        const denyBtn = bar.querySelector(".tool-deny-btn");
+        const handleChoice = async (approved) => {
+          approveBtn.disabled = true;
+          denyBtn.disabled = true;
+          const ok = await onDecision(approved, null);
+          if (ok === false) {
+            approveBtn.disabled = false;
+            denyBtn.disabled = false;
+          }
+        };
+        approveBtn.addEventListener("click", () => handleChoice(true));
+        denyBtn.addEventListener("click", () => handleChoice(false));
+      }
       container.scrollTop = container.scrollHeight;
     },
     resolveToolApproval(data) {

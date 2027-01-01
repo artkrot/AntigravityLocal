@@ -97,13 +97,14 @@ class AgentManager:
         approval_id: str,
         approved: bool,
         reason: str | None = None,
+        accepted_hunk_ids: list[int] | None = None,
     ) -> bool:
         """Resolve a pending tool approval request, unblocking the waiting hook."""
         pending = self._pending_approvals.pop(approval_id, None)
         if pending is None:
             return False
         if not pending.future.done():
-            pending.future.set_result((approved, reason))
+            pending.future.set_result((approved, reason, accepted_hunk_ids))
         return True
 
     def resolve_plan_approval(
@@ -152,7 +153,7 @@ class AgentManager:
         ]:
             pending = self._pending_approvals.pop(aid, None)
             if pending is not None and not pending.future.done():
-                pending.future.set_result((False, "Session stopped."))
+                pending.future.set_result((False, "Session stopped.", None))
 
         for aid in [
             aid
@@ -304,7 +305,7 @@ class AgentManager:
                     prompt_text = message
                 else:
                     await self.reset_session(session_id)
-                    bridge = _SessionHookBridge()
+                    bridge = _SessionHookBridge(workspace=workspace)
                     self._hook_bridges[session_id] = bridge
                     hooks = build_session_hooks(session_id, bridge, self._pending_approvals)
                     config = self._build_config(

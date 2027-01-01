@@ -12,6 +12,19 @@ from typing import Any
 from google.antigravity.hooks import post_tool_call, pre_tool_call_decide
 from google.antigravity.types import BuiltinTools, HookResult, ToolCall, ToolResult
 
+from antigravity_local.services.checkpoints import create_file_checkpoint
+from antigravity_local.services.diff_review import (
+    DiffHunk,
+    apply_selected_hunks,
+    compute_hunks,
+    compute_proposed_file_content,
+    extract_tool_target_path,
+)
+
+_FILE_MUTATING_TOOLS = frozenset(
+    {"create_file", "write_file", "edit_file", "delete_file", "remove_file"}
+)
+
 _WRITE_OR_EXEC_TOOLS = frozenset(
     {
         BuiltinTools.RUN_COMMAND.value,
@@ -157,7 +170,7 @@ class PendingApproval:
     tool_name: str
     server_name: str | None
     args: dict[str, Any]
-    future: asyncio.Future[tuple[bool, str | None]]
+    future: asyncio.Future[tuple[bool, str | None, list[int] | None]]
 
 
 @dataclass
@@ -167,6 +180,7 @@ class _SessionHookBridge:
     queue: asyncio.Queue[Any] | None = None
     require_approval: bool = False
     role: str | None = None
+    workspace: str | None = None
     start_times: dict[str, float] = field(default_factory=dict)
     pending_ids_by_name: dict[str, list[str]] = field(default_factory=dict)
 
@@ -236,10 +250,21 @@ def build_session_hooks(
             }
         )
 
+        is_file_mutating = (not server_name) and tool_name.strip().lower() in _FILE_MUTATING_TOOLS
+        proposed = (
+            compute_proposed_file_content(tool_name, args, bridge.workspace)
+            if (needs_approval and is_file_mutating and bridge.workspace)
+            else None
+        )
+        hunks: list[DiffHunk] = []
+        if proposed is not None:
+            rel_path, _resolved_path, old_text, new_text = proposed
+            hunks = compute_hunks(old_text, new_text, rel_path)
+
         if needs_approval:
             approval_id = uuid.uuid4().hex[:12]
             loop = asyncio.get_running_loop()
-            fut: asyncio.Future[tuple[bool, str | None]] = loop.create_future()
+            fut: asyncio.Future[tuple[bool, str | None, list[int] | None]] = loop.create_future()
             pending_approvals[approval_id] = PendingApproval(
                 approval_id=approval_id,
                 session_id=session_id,
@@ -249,21 +274,22 @@ def build_session_hooks(
                 args=args,
                 future=fut,
             )
-            bridge.emit(
-                {
-                    "event": "tool_approval_required",
-                    "data": {
-                        "approval_id": approval_id,
-                        "call_id": call_id,
-                        "name": tool_name,
-                        "server_name": server_name,
-                        "args": args,
-                        "role": bridge.role,
-                    },
+            req_data: dict[str, Any] = {
+                "approval_id": approval_id,
+                "call_id": call_id,
+                "name": tool_name,
+                "server_name": server_name,
+                "args": args,
+                "role": bridge.role,
+            }
+            if proposed is not None and hunks:
+                req_data["diff_review"] = {
+                    "path": proposed[0],
+                    "hunks": [h.model_dump() for h in hunks],
                 }
-            )
+            bridge.emit({"event": "tool_approval_required", "data": req_data})
             try:
-                approved, reason = await fut
+                approved, reason, accepted_hunk_ids = await fut
             finally:
                 pending_approvals.pop(approval_id, None)
 
@@ -276,6 +302,7 @@ def build_session_hooks(
                         "name": tool_name,
                         "approved": approved,
                         "reason": reason,
+                        "accepted_hunk_ids": accepted_hunk_ids,
                     },
                 }
             )
@@ -302,7 +329,76 @@ def build_session_hooks(
                     message=reason or "Tool execution denied by user.",
                 )
 
+            if proposed is not None and hunks and accepted_hunk_ids is not None:
+                rel_path, resolved_path, old_text, new_text = proposed
+                if len(accepted_hunk_ids) == 0:
+                    deny_reason = "All diff hunks rejected by user."
+                    bridge.pop_duration_ms(call_id, tool_name)
+                    bridge.emit(
+                        {
+                            "event": "tool_end",
+                            "data": {
+                                "call_id": call_id,
+                                "name": tool_name,
+                                "server_name": server_name,
+                                "output": None,
+                                "error": deny_reason,
+                                "status": "denied",
+                                "duration_ms": None,
+                                "role": bridge.role,
+                            },
+                        }
+                    )
+                    return HookResult(allow=False, message=deny_reason)
+                if len(accepted_hunk_ids) < len(hunks):
+                    assert bridge.workspace is not None
+                    cp = create_file_checkpoint(
+                        session_id,
+                        bridge.workspace,
+                        rel_path,
+                        tool_name,
+                        call_id=call_id,
+                    )
+                    if cp is not None:
+                        bridge.emit({"event": "checkpoint_created", "data": cp.model_dump()})
+                    merged = apply_selected_hunks(old_text, new_text, set(accepted_hunk_ids))
+                    resolved_path.parent.mkdir(parents=True, exist_ok=True)
+                    resolved_path.write_text(merged, encoding="utf-8")
+                    summary = (
+                        f"Applied {len(accepted_hunk_ids)}/{len(hunks)} "
+                        f"selected hunk(s) to {rel_path}."
+                    )
+                    bridge.emit(
+                        {
+                            "event": "tool_end",
+                            "data": {
+                                "call_id": call_id,
+                                "name": tool_name,
+                                "server_name": server_name,
+                                "output": summary,
+                                "error": None,
+                                "status": "completed",
+                                "duration_ms": bridge.pop_duration_ms(call_id, tool_name),
+                                "role": bridge.role,
+                            },
+                        }
+                    )
+                    return HookResult(allow=False, message=summary)
+
             bridge.start_times[call_id] = time.monotonic()
+
+        if is_file_mutating and bridge.workspace:
+            target_path = extract_tool_target_path(args)
+            if target_path:
+                cp = create_file_checkpoint(
+                    session_id,
+                    bridge.workspace,
+                    target_path,
+                    tool_name,
+                    call_id=call_id,
+                )
+                if cp is not None:
+                    bridge.emit({"event": "checkpoint_created", "data": cp.model_dump()})
 
         return HookResult(allow=True)
 

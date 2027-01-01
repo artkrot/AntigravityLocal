@@ -157,7 +157,12 @@ export async function stopChat(sessionId) {
   return res.json();
 }
 
-export async function respondToToolApproval(approvalId, approved, reason = null) {
+export async function respondToToolApproval(
+  approvalId,
+  approved,
+  reason = null,
+  acceptedHunkIds = null
+) {
   const res = await apiFetch("/api/chat/tool-approval", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -165,6 +170,7 @@ export async function respondToToolApproval(approvalId, approved, reason = null)
       approval_id: approvalId,
       approved,
       reason,
+      accepted_hunk_ids: acceptedHunkIds,
     }),
   });
   if (!res.ok) {
@@ -397,6 +403,32 @@ export async function revertGitFile(workspace, path) {
   return res.json();
 }
 
+export async function fetchCheckpoints(sessionId) {
+  const res = await apiFetch(
+    `/api/workspace/checkpoints?session_id=${encodeURIComponent(sessionId)}`
+  );
+  if (!res.ok) {
+    return { checkpoints: [] };
+  }
+  return res.json();
+}
+
+export async function restoreCheckpoint(sessionId, checkpointId) {
+  const res = await apiFetch(
+    `/api/workspace/checkpoints/${encodeURIComponent(checkpointId)}/restore`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: sessionId }),
+    }
+  );
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Failed to restore checkpoint (${res.status})`);
+  }
+  return res.json();
+}
+
 export async function fetchSessions(query = "") {
   const qs = query ? `?q=${encodeURIComponent(query)}` : "";
   const res = await apiFetch(`/api/sessions${qs}`);
@@ -590,6 +622,7 @@ export async function streamChat(payload, handlers, signal) {
       else if (eventName === "tool_start") handlers.onToolStart?.(parsed);
       else if (eventName === "tool_approval_required") handlers.onToolApprovalRequired?.(parsed);
       else if (eventName === "tool_approval_resolved") handlers.onToolApprovalResolved?.(parsed);
+      else if (eventName === "checkpoint_created") handlers.onCheckpointCreated?.(parsed);
       else if (eventName === "tool_end") handlers.onToolEnd?.(parsed);
       else if (eventName === "plan_approval_required") handlers.onPlanApprovalRequired?.(parsed);
       else if (eventName === "plan_approval_resolved") handlers.onPlanApprovalResolved?.(parsed);

@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added `--allow-non-loopback` CLI guard refusing non-loopback `--host` bindings without explicit opt-in (`__main__.py`).
   - Added OS keyring / Windows Credential Manager / restricted `secrets.json` storage (`services/secret_store.py`) and sanitized settings API responses (`api/settings.py`).
   - Enabled `require_tool_approval` by default and added post-staging secret/user-data checks to `scripts/build_portable_package.ps1`.
+- **Checkpoints, Undo & Diff Review:**
+  - Added pre-edit file snapshot checkpoints with one-click Undo rollback and diff inspection (`services/checkpoints.py`, `/api/workspace/checkpoints/*`, sidebar Checkpoints panel).
+  - Added per-hunk unified diff review and selective hunk application (`services/diff_review.py`, `/api/workspace/diff-review/*`, interactive hunk checkboxes in tool approval cards).
 - **Code Quality, CI & Maintainability:**
   - Split `services/agent_manager.py` into `provider_configs.py`, `tool_hooks.py`, `orchestration_engine.py`, and `streaming_runner.py`.
   - Split `static/js/app.js` into modular ES panels (`state.js`, `models_panel.js`, `orchestration_panel.js`, `sessions_panel.js`, `workspace_panel.js`, `settings_panel.js`).
