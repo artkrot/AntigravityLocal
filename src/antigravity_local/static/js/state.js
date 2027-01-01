@@ -46,6 +46,8 @@ export const state = {
   sessions: [],
   messages: [],
   sessionSearch: "",
+  sessionFolderFilter: "",
+  sessionRenderedStart: 0,
   skills: [],
   mcpServers: [],
   enabledSkills: new Set(),
@@ -77,6 +79,7 @@ export const state = {
 export const els = {
   newChatBtn: document.getElementById("new-chat-btn"),
   sessionSearch: document.getElementById("session-search"),
+  sessionFolderFilter: document.getElementById("session-folder-filter"),
   sessionList: document.getElementById("session-list"),
   sessionEmpty: document.getElementById("session-empty"),
   workspaceInput: document.getElementById("workspace-input"),

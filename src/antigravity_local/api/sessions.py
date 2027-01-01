@@ -21,6 +21,7 @@ from antigravity_local.services.session_store import (
     delete_session,
     export_session_markdown,
     get_session,
+    get_session_messages_page,
     list_sessions,
     save_session,
     truncate_messages,
@@ -48,6 +49,9 @@ class UpdateSessionRequest(BaseModel):
     system_prompt: str | None = Field(default=None)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     max_tokens: int | None = Field(default=None, ge=1, le=1_000_000)
+    tags: list[str] | None = Field(default=None)
+    folder: str | None = Field(default=None)
+    pinned: bool | None = Field(default=None)
 
 
 class TruncateSessionRequest(BaseModel):
@@ -80,9 +84,19 @@ def _safe_filename_slug(title: str, fallback: str) -> str:
 
 
 @router.get("")
-def api_list_sessions(q: str | None = Query(default=None)) -> dict:
-    """List saved sessions sorted by most recently updated, optionally filtered."""
-    return {"sessions": [s.model_dump() for s in list_sessions(q)]}
+def api_list_sessions(
+    q: str | None = Query(default=None),
+    folder: str | None = Query(default=None),
+    tag: str | None = Query(default=None),
+    pinned_only: bool = Query(default=False),
+) -> dict:
+    """List saved sessions sorted by pinned/updated, optionally filtered."""
+    return {
+        "sessions": [
+            s.model_dump()
+            for s in list_sessions(q, folder=folder, tag=tag, pinned_only=pinned_only)
+        ]
+    }
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=SessionRecord)
@@ -110,6 +124,23 @@ def api_get_session(session_id: str) -> SessionRecord:
     return session
 
 
+@router.get("/{session_id}/messages")
+def api_get_session_messages_page(
+    session_id: str,
+    limit: int = Query(default=40, ge=1, le=500),
+    before: int | None = Query(default=None, ge=0),
+) -> dict:
+    """Return a paginated slice of messages for *session_id*."""
+    safe_id = _validate_id_or_400(session_id)
+    page = get_session_messages_page(safe_id, limit=limit, before=before)
+    if page is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session '{safe_id}' not found.",
+        )
+    return page
+
+
 @router.patch("/{session_id}", response_model=SessionRecord)
 def api_rename_session(
     session_id: str,
@@ -124,6 +155,9 @@ def api_rename_session(
             system_prompt=payload.system_prompt,
             temperature=payload.temperature,
             max_tokens=payload.max_tokens,
+            tags=payload.tags,
+            folder=payload.folder,
+            pinned=payload.pinned,
             fields_set=set(payload.model_fields_set),
         )
     except ValueError as exc:
