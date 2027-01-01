@@ -1,0 +1,69 @@
+# Antigravity Local — Implemented Features
+
+> **Workflow Rule:** When a feature from [`ROADMAP.md`](./ROADMAP.md) is finished, remove it from `ROADMAP.md` and add an entry here (newest at the top of the "Log" section) with the date, a short description, and the commit/branch. Keep the "Feature Areas" summary in sync.
+
+---
+
+## Log (newest first)
+
+| Date | Release | Feature | Commit |
+|---|---|---|---|
+| 2027-01-01 | 0.2.0+ | Performance: UI and event-loop optimizations; fixes for skills/MCP filtering, pinning, alphabetical sorting | `25a90d4` |
+| 2026-12-30 | 0.2.0 | Inline media previews, SSE heartbeats, skill/MCP capability bundles, ComfyUI quick-start | `0f4a15a` |
+| 2026-12-30 | 0.2.0 | In-UI help guide and README feature documentation; version bump to 0.2.0 | `5887241`, `b16c847` |
+| 2026-12-30 | 0.2.0 | Per-session parameters, prompt templates and slash commands, enhanced markdown, theme toggle, keyboard shortcuts | `85fad33` |
+| 2026-12-30 | 0.2.0 | Local model controls, custom/LiteRT providers, dynamic Gemini discovery, telemetry HUD | `d207523` |
+| 2026-12-30 | 0.1.x | Workspace browser, `@file` and image attachments, git diff viewer | feat/workspace-context-productivity |
+| 2026-12-30 | 0.1.x | Smarter hybrid orchestration: plan gate, custom roles/presets, retry/fallback | feat/smarter-hybrid-orchestration |
+| 2026-12-30 | 0.1.x | Live tool-call activity cards and approval gates | — |
+| 2026-12-30 | 0.1.x | Persistent conversations and multi-turn agent memory | — |
+| 2026-12-30 | 0.1.x | Portable installer, LM Studio auto-start, Auth Help UI, live `agy` CLI model discovery/execution | — |
+| 2026-12-30 | 0.1.x | Milestone 5: CLI `--open` flag, MIT license, release README | — |
+| 2026-12-30 | 0.1.x | Milestone 4: optional Gemini cloud, `agy` CLI detection, hybrid orchestration, Windows launcher | — |
+| 2026-12-30 | 0.1.x | Milestone 3: workspace validation, `SKILL.md` discovery, MCP server toggles | — |
+| 2026-12-30 | 0.1.x | Milestone 2: Web UI, 3-state privacy badge, orchestration model picker | — |
+| 2026-12-30 | 0.1.x | Milestone 1: core backend, local discovery, privacy lock, hybrid orchestration | — |
+
+---
+
+## Feature Areas
+
+### Models & Providers
+- Unified model dropdown: LM Studio, Ollama, custom OpenAI-compatible endpoints (llama.cpp, vLLM, LAN), LiteRT (`.task` / `.litertlm`; cpu/gpu/npu).
+- In-UI Model Manager: server status, auto-start LM Studio/Ollama, load/unload LM Studio models, pull Ollama models.
+- Optional cloud: dynamic Gemini model discovery (`GEMINI_API_KEY`) and authenticated `agy` CLI models.
+- SDK `.lightweight()` preset applied to local models.
+
+### Privacy
+- 3-state privacy badge (Local Only / Hybrid / Cloud).
+- Server-enforced Local-Only Lock (default on): rejects cloud providers, non-loopback endpoints, external Ollama pulls with `403`.
+
+### Hybrid Orchestration
+- Multi-role pipelines across local and cloud models; built-in and custom presets with per-role prompts, timeouts, retries, fallback models.
+- Plan gate (review/edit plan) and interactive recovery (retry with model override, fallback, abort).
+
+### Conversations
+- Auto-saved JSON sessions with search, rename, delete, multi-turn memory.
+- Edit and resend, regenerate (optionally with another model), branch from any message, export as Markdown/JSON.
+
+### Tools & Safety
+- Live tool-call cards (name, server/role, arguments, output/error, duration).
+- Tool Approval toggle: approve/deny shell commands, file writes, write-capable MCP tools.
+
+### Workspace & Git
+- Folder browser, recent workspaces, `SKILL.md` and MCP discovery/toggles, capability bundles.
+- `@file` autocomplete, file/image attachments (click, drag-drop, paste), inline media previews.
+- Git Changes panel with unified diffs and per-file revert.
+- ComfyUI quick-start control.
+
+### Telemetry
+- Live tok/s, TTFT, context usage bar, per-turn cost (local `$0.00` vs. estimated cloud cost), persisted per message.
+
+### Prompting & UI
+- Per-session system prompt, temperature, max tokens.
+- 6 built-in slash templates plus custom saved templates with autocomplete.
+- XSS-safe markdown (GFM tables, lists, task lists, blockquotes, syntax highlighting, copy buttons).
+- Light/dark theme; `Ctrl+K`, `Ctrl+Shift+N`, `Esc` shortcuts; SSE heartbeats; performance optimizations.
+
+### Packaging
+- One-click portable launcher (`antigravity_local_start.bat`, bootstraps `uv`/Python), portable zip build script, CLI (`antigravity-local --open/--host/--port/--reload`).
