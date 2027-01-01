@@ -288,3 +288,48 @@ def test_portable_build_script_blocks_user_data_and_secrets() -> None:
     assert "secrets.json" in script
     assert "settings.json" in script
     assert "ForbiddenHits" in script
+
+
+def test_index_cookie_auth_and_cross_site_still_blocked(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("ANTIGRAVITY_LOCAL_CONFIG_DIR", str(tmp_path))
+    app = create_app(auth_token="cookie-tok-456")
+    client = TestClient(app, base_url="http://127.0.0.1:8765", headers={})
+
+    index_resp = client.get("/")
+    assert index_resp.status_code == 200
+    assert "/js/app.js?v=" in index_resp.text
+    set_cookie = index_resp.headers.get("set-cookie", "").lower()
+    assert "agl_api_token=cookie-tok-456" in set_cookie
+    assert "httponly" in set_cookie
+    assert "samesite=strict" in set_cookie
+
+    # Same-origin request authenticated via HttpOnly cookie succeeds without Authorization header
+    ok_resp = client.get("/api/models/lmstudio/status")
+    assert ok_resp.status_code == 200
+
+    # Cross-origin and cross-site requests with valid cookie are still blocked (403)
+    assert (
+        client.get(
+            "/api/models/lmstudio/status",
+            headers={"Origin": "https://evil.com"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.get(
+            "/api/models/lmstudio/status",
+            headers={"Sec-Fetch-Site": "cross-site"},
+        ).status_code
+        == 403
+    )
+
+    # Wrong cookie is rejected (401)
+    bad_client = TestClient(
+        app,
+        base_url="http://127.0.0.1:8765",
+        headers={"Cookie": "agl_api_token=wrong"},
+    )
+    assert bad_client.get("/api/models/lmstudio/status").status_code == 401

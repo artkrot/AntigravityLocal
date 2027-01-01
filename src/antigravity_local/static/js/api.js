@@ -8,13 +8,48 @@ export function getApiToken() {
   );
 }
 
-async function apiFetch(url, options = {}) {
-  const token = getApiToken();
-  const headers = new Headers(options.headers || {});
-  if (token && !headers.has("Authorization")) {
-    headers.set("Authorization", `Bearer ${token}`);
+async function refreshApiTokenFromIndex() {
+  const res = await fetch("/", { cache: "no-store", credentials: "same-origin" });
+  if (!res.ok) return "";
+  const html = await res.text();
+  const match = html.match(/<meta\s+name="api-token"\s+content="([^"]+)"/i);
+  if (!match) return "";
+  const freshToken = match[1];
+  let meta = document.querySelector('meta[name="api-token"]');
+  if (!meta) {
+    meta = document.createElement("meta");
+    meta.setAttribute("name", "api-token");
+    document.head?.appendChild(meta);
   }
-  return fetch(url, { ...options, headers });
+  meta.setAttribute("content", freshToken);
+  return freshToken;
+}
+
+async function apiFetch(url, options = {}) {
+  const makeHeaders = (tok) => {
+    const headers = new Headers(options.headers || {});
+    if (tok && !headers.has("Authorization")) {
+      headers.set("Authorization", `Bearer ${tok}`);
+    }
+    return headers;
+  };
+
+  let res = await fetch(url, {
+    ...options,
+    credentials: "same-origin",
+    headers: makeHeaders(getApiToken()),
+  });
+  if (res.status === 401) {
+    const freshToken = await refreshApiTokenFromIndex();
+    if (freshToken) {
+      res = await fetch(url, {
+        ...options,
+        credentials: "same-origin",
+        headers: makeHeaders(freshToken),
+      });
+    }
+  }
+  return res;
 }
 
 export async function fetchModels(refresh = false) {

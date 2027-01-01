@@ -59,6 +59,7 @@ if "%NEED_SYNC%"=="1" (
 
 set "URL=http://127.0.0.1:8765"
 echo [Antigravity Local] Starting server at %URL% ...
+set "PYTHONPATH=%ROOT_DIR%src;%PYTHONPATH%"
 
 start "" /b cmd /c "timeout /t 2 /nobreak >nul & start "" "%URL%""
 "%UV_EXE%" run --no-sync antigravity-local

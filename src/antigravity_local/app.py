@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import html
 import os
@@ -23,6 +24,7 @@ from antigravity_local.services.agent_manager import agent_manager
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 _DEFAULT_ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
 _SESSION_EXPORT_PATH_RE = re.compile(r"^/api/sessions/[^/]+/export$")
+_AUTH_COOKIE_NAME = "agl_api_token"
 
 
 def _resolve_allowed_hosts(allowed_hosts: list[str] | None) -> list[str]:
@@ -83,18 +85,32 @@ def create_app(
     def _serve_index() -> HTMLResponse:
         index_path = _STATIC_DIR / "index.html"
         content = index_path.read_text(encoding="utf-8")
+        launch_tag = hashlib.sha256(token.encode("utf-8")).hexdigest()[:8]
+        content = content.replace(
+            'src="/js/app.js"',
+            f'src="/js/app.js?v={launch_tag}"',
+            1,
+        )
         meta_tag = f'  <meta name="api-token" content="{html.escape(token, quote=True)}" />\n'
         if "</head>" in content:
             content = content.replace("</head>", f"{meta_tag}</head>", 1)
         else:
             content = f"{meta_tag}{content}"
-        return HTMLResponse(
+        resp = HTMLResponse(
             content=content,
             headers={
                 "Cache-Control": "no-store",
                 "X-Content-Type-Options": "nosniff",
             },
         )
+        resp.set_cookie(
+            key=_AUTH_COOKIE_NAME,
+            value=token,
+            httponly=True,
+            samesite="strict",
+            path="/",
+        )
+        return resp
 
     @app.get("/", include_in_schema=False)
     async def index_root() -> HTMLResponse:
@@ -134,6 +150,11 @@ def create_app(
             if auth_header.startswith("Bearer "):
                 candidate = auth_header[7:].strip()
                 if candidate and hmac.compare_digest(candidate, token):
+                    authorized = True
+
+            if not authorized:
+                cookie_token = request.cookies.get(_AUTH_COOKIE_NAME, "").strip()
+                if cookie_token and hmac.compare_digest(cookie_token, token):
                     authorized = True
 
             if not authorized and _is_query_token_route(request.method, path):
