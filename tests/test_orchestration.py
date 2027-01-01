@@ -161,7 +161,7 @@ def _make_fake_agent_cls(behavior):
         def __init__(self, config: Any) -> None:
             self.config = config
 
-        async def __aenter__(self) -> "FakeAgent":
+        async def __aenter__(self) -> FakeAgent:
             return self
 
         async def __aexit__(self, *args: Any) -> None:

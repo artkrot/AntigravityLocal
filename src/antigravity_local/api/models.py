@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import time
 
+import httpx
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 
@@ -25,6 +27,7 @@ from antigravity_local.services.lmstudio_control import (
 )
 
 router = APIRouter(prefix="/api/models", tags=["models"])
+logger = logging.getLogger(__name__)
 
 
 class LmsModelRequest(BaseModel):
@@ -179,7 +182,8 @@ async def ollama_pull(payload: OllamaPullRequest) -> dict:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
-    except Exception as exc:
+    except (httpx.HTTPError, OSError, RuntimeError) as exc:
+        logger.warning("Ollama pull failed for %s: %s", payload.model, exc)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Ollama pull failed: {exc}",

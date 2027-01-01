@@ -8,6 +8,7 @@
 
 | Date | Release | Feature | Commit |
 |---|---|---|---|
+| 2027-01-01 | 0.2.0+ | Code quality, CI & maintainability: modularized `agent_manager` and `app.js` ES modules, narrowed exception handlers + logging, added `ruff`, `mypy`, `.pre-commit-config.yaml`, GitHub Actions CI, `CHANGELOG.md`, updated `PROJECT_PLAN.md` | `feat/code-quality-ci-maintainability` |
 | 2027-01-01 | 0.2.0+ | Localhost security hardening: TrustedHost/Origin checks, per-launch bearer token, OS keyring/Credential Manager secret store, sanitized settings API, tool approval default on, `--allow-non-loopback` CLI guard, portable build exclusions | `feat/localhost-security-hardening` |
 | 2027-01-01 | 0.2.0+ | Performance: UI and event-loop optimizations; fixes for skills/MCP filtering, pinning, alphabetical sorting | `25a90d4` |
 | 2026-12-30 | 0.2.0 | Inline media previews, SSE heartbeats, skill/MCP capability bundles, ComfyUI quick-start | `0f4a15a` |
@@ -69,5 +70,6 @@
 - XSS-safe markdown (GFM tables, lists, task lists, blockquotes, syntax highlighting, copy buttons).
 - Light/dark theme; `Ctrl+K`, `Ctrl+Shift+N`, `Esc` shortcuts; SSE heartbeats; performance optimizations.
 
-### Packaging
+### Packaging & CI
 - One-click portable launcher (`antigravity_local_start.bat`, bootstraps `uv`/Python), portable zip build script, CLI (`antigravity-local --open/--host/--port/--reload`).
+- `ruff`, `mypy`, and `.pre-commit-config.yaml` configured; GitHub Actions CI runs lint, type-check, pytest (Linux + Windows), and portable Windows build verification; `CHANGELOG.md` and `PROJECT_PLAN.md` kept up to date.

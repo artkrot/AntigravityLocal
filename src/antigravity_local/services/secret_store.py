@@ -92,7 +92,7 @@ def _delete_file_secret(key: str) -> None:
 
 def _try_keyring() -> Any | None:
     try:
-        import keyring  # type: ignore[import-not-found]
+        import keyring
 
         return keyring
     except ImportError:

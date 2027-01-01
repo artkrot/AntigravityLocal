@@ -120,10 +120,13 @@ async def _iter_with_heartbeat(
     start_time = time.monotonic()
     next_task: asyncio.Task[dict[str, Any]] | None = None
 
+    async def _next_item() -> dict[str, Any]:
+        return await source.__anext__()
+
     try:
         while True:
             if next_task is None:
-                next_task = asyncio.create_task(source.__anext__())
+                next_task = asyncio.create_task(_next_item())
 
             done, _ = await asyncio.wait(
                 {next_task},
@@ -166,11 +169,13 @@ def _record_tool_event(
     if event == "tool_start":
         if call_id not in tool_calls_by_id:
             tool_call_order.append(call_id)
+        raw_args = data.get("args")
+        args_dict: dict[str, Any] = raw_args if isinstance(raw_args, dict) else {}
         tool_calls_by_id[call_id] = ToolCallRecord(
             call_id=call_id,
             name=str(data.get("name") or "tool"),
             server_name=data.get("server_name"),
-            args=data.get("args") if isinstance(data.get("args"), dict) else {},
+            args=args_dict,
             status="running",
             approval_required=bool(data.get("approval_required", False)),
         )
@@ -330,6 +335,9 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
         )
         sdk_mcp_servers = build_sdk_mcp_servers(payload.enabled_mcp_servers)
 
+        orch_cfg = payload.orchestration
+        assert orch_cfg is not None
+
         async def orch_generator() -> AsyncIterator[str]:
             thought_chunks: list[str] = []
             token_chunks: list[str] = []
@@ -340,7 +348,7 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
                 agent_manager.stream_orchestration(
                     session_id=payload.session_id,
                     message=augmented_message,
-                    orchestration=payload.orchestration,
+                    orchestration=orch_cfg,
                     settings=settings,
                     workspace=payload.workspace,
                     skills_paths=payload.enabled_skills or None,

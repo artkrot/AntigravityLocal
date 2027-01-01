@@ -43,32 +43,46 @@ AntigravityLocal/
 │   └── antigravity_local/
 │       ├── __init__.py
 │       ├── __main__.py             # CLI launcher (`python -m antigravity_local` / `antigravity-local`)
-│       ├── app.py                  # FastAPI app factory & static file mounting
+│       ├── app.py                  # FastAPI app factory, TrustedHost/Origin/Bearer auth, static mounting
 │       ├── config.py               # Settings model, local config persistence, Local-Only lock
 │       ├── api/
-│       │   ├── models.py           # GET /api/models, POST /api/models/refresh
-│       │   ├── chat.py             # POST /api/chat/stream (SSE), POST /api/chat/stop
-│       │   ├── sessions.py         # CRUD for conversations
-│       │   ├── workspace.py        # Workspace folder, SKILL.md & MCP server inspection/toggles
-│       │   └── settings.py         # Endpoints, Local-Only lock, optional GEMINI_API_KEY
+│       │   ├── models.py           # GET /api/models, POST /api/models/refresh, server/model controls
+│       │   ├── chat.py             # POST /api/chat/stream (SSE), stop, approvals, orchestration, templates
+│       │   ├── sessions.py         # CRUD, truncate, branch, and export for conversations
+│       │   ├── workspace.py        # Workspace browser, git diff/revert, media serving, capabilities & bundles
+│       │   └── settings.py         # Sanitized settings endpoints (secrets masked, never returned)
 │       ├── services/
-│       │   ├── discovery.py        # Async probing of LM Studio, Ollama, Gemini, agy CLI
-│       │   ├── agent_manager.py    # Manages Agent lifecycle, streaming, hooks & cancellation
-│       │   ├── skills_loader.py    # Scans SKILL.md directories & parses frontmatter
-│       │   └── mcp_loader.py       # Reads MCP server configs into McpStdioServer / McpStreamableHttpServer
+│       │   ├── agent_manager.py        # Facade for agent lifecycle, streaming, hooks & cancellation
+│       │   ├── provider_configs.py     # Provider config builders, privacy lock, attachments, telemetry
+│       │   ├── tool_hooks.py           # Tool approval classification, output sanitization, SDK hook bridge
+│       │   ├── orchestration_engine.py # Multi-role pipeline, plan gates, retries, fallbacks, recovery
+│       │   ├── streaming_runner.py     # Single-turn SDK Agent & agy CLI streaming runners
+│       │   ├── secret_store.py         # OS keyring / Windows Credential Manager / restricted secrets.json
+│       │   ├── discovery.py            # Async probing of LM Studio, Ollama, Gemini, custom, LiteRT, agy
+│       │   ├── session_store.py        # JSON session persistence, summary cache, Markdown/JSON export
+│       │   ├── skills_loader.py        # Scans SKILL.md directories & parses frontmatter
+│       │   ├── mcp_loader.py           # Reads MCP server configs into McpStdioServer / McpStreamableHttpServer
+│       │   ├── git_workspace.py        # Workspace path resolution, git status/diff/revert
+│       │   ├── lmstudio_control.py     # LM Studio & Ollama status/start/load/unload/pull
+│       │   ├── comfyui_control.py      # ComfyUI status & quick-start control
+│       │   ├── capability_bundles.py   # Built-in & custom Skills + MCP capability bundles
+│       │   ├── orchestration_presets.py# Built-in & custom multi-role orchestration presets
+│       │   └── prompt_templates.py     # Built-in & custom slash prompt templates
 │       └── static/
-│           ├── index.html          # Main SPA shell
+│           ├── index.html          # Main SPA shell (per-launch API token injected on serve)
 │           ├── styles.css          # Dark/light theme, privacy badges, chat & tool cards
 │           └── js/
-│               ├── app.js          # State management & event wiring
-│               ├── api.js          # Fetch + SSE stream client
-│               ├── chat.js         # Markdown rendering, collapsible thoughts & tool-call cards
-│               └── sidebar.js      # Sessions, workspace picker, skills/MCP toggles, settings modal
+│               ├── app.js                  # Entrypoint, chat streaming, event wiring
+│               ├── api.js                  # Authenticated REST + SSE stream client
+│               ├── chat.js                 # Markdown rendering, collapsible thoughts & tool-call cards
+│               ├── state.js                # Shared state, DOM refs, privacy badge helpers
+│               ├── models_panel.js         # Model selector, Model Manager modal, quick switcher
+│               ├── orchestration_panel.js  # Multi-role modal, presets, mode switching
+│               ├── sessions_panel.js       # Conversation list, search, load, rename, params
+│               ├── workspace_panel.js      # Folder browser, git diff, capabilities, attachments
+│               └── settings_panel.js       # Settings modal, theme toggle, slash templates
 └── tests/
-    ├── test_discovery.py
-    ├── test_privacy_lock.py
-    └── test_api.py
-```
+    └── test_*.py                   # API, discovery, security, orchestration, sessions, hooks, workspace
 
 ---
 
