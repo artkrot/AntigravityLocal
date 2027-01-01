@@ -2,10 +2,25 @@
  * Backend REST & SSE client for Antigravity Local.
  */
 
+export function getApiToken() {
+  return (
+    document.querySelector('meta[name="api-token"]')?.getAttribute("content") || ""
+  );
+}
+
+async function apiFetch(url, options = {}) {
+  const token = getApiToken();
+  const headers = new Headers(options.headers || {});
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  return fetch(url, { ...options, headers });
+}
+
 export async function fetchModels(refresh = false) {
   const url = refresh ? "/api/models/refresh" : "/api/models";
   const method = refresh ? "POST" : "GET";
-  const res = await fetch(url, { method });
+  const res = await apiFetch(url, { method });
   if (!res.ok) {
     throw new Error(`Failed to load models (${res.status})`);
   }
@@ -13,7 +28,7 @@ export async function fetchModels(refresh = false) {
 }
 
 export async function fetchLmStudioStatus() {
-  const res = await fetch("/api/models/lmstudio/status");
+  const res = await apiFetch("/api/models/lmstudio/status");
   if (!res.ok) {
     throw new Error(`Failed to check LM Studio status (${res.status})`);
   }
@@ -21,7 +36,7 @@ export async function fetchLmStudioStatus() {
 }
 
 export async function startLmStudio() {
-  const res = await fetch("/api/models/lmstudio/start", { method: "POST" });
+  const res = await apiFetch("/api/models/lmstudio/start", { method: "POST" });
   if (!res.ok) {
     throw new Error(`Failed to start LM Studio (${res.status})`);
   }
@@ -29,7 +44,7 @@ export async function startLmStudio() {
 }
 
 export async function fetchLmsModels() {
-  const res = await fetch("/api/models/lmstudio/models");
+  const res = await apiFetch("/api/models/lmstudio/models");
   if (!res.ok) {
     throw new Error(`Failed to list LM Studio models (${res.status})`);
   }
@@ -37,7 +52,7 @@ export async function fetchLmsModels() {
 }
 
 export async function loadLmsModel(modelId) {
-  const res = await fetch("/api/models/lmstudio/load", {
+  const res = await apiFetch("/api/models/lmstudio/load", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ model_id: modelId }),
@@ -50,7 +65,7 @@ export async function loadLmsModel(modelId) {
 }
 
 export async function unloadLmsModel(modelId = null) {
-  const res = await fetch("/api/models/lmstudio/unload", {
+  const res = await apiFetch("/api/models/lmstudio/unload", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ model_id: modelId }),
@@ -63,7 +78,7 @@ export async function unloadLmsModel(modelId = null) {
 }
 
 export async function fetchOllamaStatus() {
-  const res = await fetch("/api/models/ollama/status");
+  const res = await apiFetch("/api/models/ollama/status");
   if (!res.ok) {
     throw new Error(`Failed to check Ollama status (${res.status})`);
   }
@@ -71,7 +86,7 @@ export async function fetchOllamaStatus() {
 }
 
 export async function startOllama() {
-  const res = await fetch("/api/models/ollama/start", { method: "POST" });
+  const res = await apiFetch("/api/models/ollama/start", { method: "POST" });
   if (!res.ok) {
     throw new Error(`Failed to start Ollama (${res.status})`);
   }
@@ -79,7 +94,7 @@ export async function startOllama() {
 }
 
 export async function pullOllamaModel(model) {
-  const res = await fetch("/api/models/ollama/pull", {
+  const res = await apiFetch("/api/models/ollama/pull", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ model }),
@@ -92,7 +107,7 @@ export async function pullOllamaModel(model) {
 }
 
 export async function fetchSettings() {
-  const res = await fetch("/api/settings");
+  const res = await apiFetch("/api/settings");
   if (!res.ok) {
     throw new Error(`Failed to load settings (${res.status})`);
   }
@@ -100,7 +115,7 @@ export async function fetchSettings() {
 }
 
 export async function updateSettings(settings) {
-  const res = await fetch("/api/settings", {
+  const res = await apiFetch("/api/settings", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(settings),
@@ -113,7 +128,7 @@ export async function updateSettings(settings) {
 }
 
 export async function validateOrchestration(orchestration) {
-  const res = await fetch("/api/chat/orchestration/validate", {
+  const res = await apiFetch("/api/chat/orchestration/validate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(orchestration),
@@ -131,7 +146,7 @@ export async function validateOrchestration(orchestration) {
 }
 
 export async function stopChat(sessionId) {
-  const res = await fetch("/api/chat/stop", {
+  const res = await apiFetch("/api/chat/stop", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ session_id: sessionId }),
@@ -143,7 +158,7 @@ export async function stopChat(sessionId) {
 }
 
 export async function respondToToolApproval(approvalId, approved, reason = null) {
-  const res = await fetch("/api/chat/tool-approval", {
+  const res = await apiFetch("/api/chat/tool-approval", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -160,7 +175,7 @@ export async function respondToToolApproval(approvalId, approved, reason = null)
 }
 
 export async function fetchOrchestrationPresets() {
-  const res = await fetch("/api/chat/orchestration/presets");
+  const res = await apiFetch("/api/chat/orchestration/presets");
   if (!res.ok) {
     throw new Error(`Failed to load presets (${res.status})`);
   }
@@ -168,7 +183,7 @@ export async function fetchOrchestrationPresets() {
 }
 
 export async function saveOrchestrationPreset(preset) {
-  const res = await fetch("/api/chat/orchestration/presets", {
+  const res = await apiFetch("/api/chat/orchestration/presets", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(preset),
@@ -181,7 +196,7 @@ export async function saveOrchestrationPreset(preset) {
 }
 
 export async function deleteOrchestrationPreset(presetId) {
-  const res = await fetch(
+  const res = await apiFetch(
     `/api/chat/orchestration/presets/${encodeURIComponent(presetId)}`,
     { method: "DELETE" }
   );
@@ -193,7 +208,7 @@ export async function deleteOrchestrationPreset(presetId) {
 }
 
 export async function respondToPlanApproval(approvalId, approved, editedPlan = null) {
-  const res = await fetch("/api/chat/orchestration/plan-approval", {
+  const res = await apiFetch("/api/chat/orchestration/plan-approval", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -210,7 +225,7 @@ export async function respondToPlanApproval(approvalId, approved, editedPlan = n
 }
 
 export async function respondToRoleRecovery(recoveryId, action, override = {}) {
-  const res = await fetch("/api/chat/orchestration/recover", {
+  const res = await apiFetch("/api/chat/orchestration/recover", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -230,7 +245,7 @@ export async function respondToRoleRecovery(recoveryId, action, override = {}) {
 
 export async function fetchWorkspaceCapabilities(workspace = "") {
   const qs = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
-  const res = await fetch(`/api/workspace/capabilities${qs}`);
+  const res = await apiFetch(`/api/workspace/capabilities${qs}`);
   if (!res.ok) {
     throw new Error(`Failed to load capabilities (${res.status})`);
   }
@@ -238,7 +253,7 @@ export async function fetchWorkspaceCapabilities(workspace = "") {
 }
 
 export async function fetchCapabilityBundles() {
-  const res = await fetch("/api/workspace/bundles");
+  const res = await apiFetch("/api/workspace/bundles");
   if (!res.ok) {
     throw new Error(`Failed to load capability bundles (${res.status})`);
   }
@@ -246,7 +261,7 @@ export async function fetchCapabilityBundles() {
 }
 
 export async function saveCapabilityBundle(bundle) {
-  const res = await fetch("/api/workspace/bundles", {
+  const res = await apiFetch("/api/workspace/bundles", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(bundle),
@@ -259,7 +274,7 @@ export async function saveCapabilityBundle(bundle) {
 }
 
 export async function deleteCapabilityBundle(bundleId) {
-  const res = await fetch(
+  const res = await apiFetch(
     `/api/workspace/bundles/${encodeURIComponent(bundleId)}`,
     { method: "DELETE" }
   );
@@ -271,7 +286,7 @@ export async function deleteCapabilityBundle(bundleId) {
 }
 
 export async function fetchComfyUiStatus() {
-  const res = await fetch("/api/models/comfyui/status");
+  const res = await apiFetch("/api/models/comfyui/status");
   if (!res.ok) {
     throw new Error(`Failed to check ComfyUI status (${res.status})`);
   }
@@ -279,7 +294,7 @@ export async function fetchComfyUiStatus() {
 }
 
 export async function startComfyUi() {
-  const res = await fetch("/api/models/comfyui/start", { method: "POST" });
+  const res = await apiFetch("/api/models/comfyui/start", { method: "POST" });
   if (!res.ok) {
     throw new Error(`Failed to start ComfyUI (${res.status})`);
   }
@@ -289,11 +304,13 @@ export async function startComfyUi() {
 export function getLocalMediaUrl(path, workspace = "") {
   const qs = new URLSearchParams({ path });
   if (workspace) qs.set("workspace", workspace);
+  const token = getApiToken();
+  if (token) qs.set("token", token);
   return `/api/workspace/media?${qs.toString()}`;
 }
 
 export async function validateWorkspace(path, record = true) {
-  const res = await fetch("/api/workspace/validate", {
+  const res = await apiFetch("/api/workspace/validate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path, record }),
@@ -305,7 +322,7 @@ export async function validateWorkspace(path, record = true) {
 }
 
 export async function fetchRecentWorkspaces() {
-  const res = await fetch("/api/workspace/recent");
+  const res = await apiFetch("/api/workspace/recent");
   if (!res.ok) {
     throw new Error(`Failed to load recent workspaces (${res.status})`);
   }
@@ -313,7 +330,7 @@ export async function fetchRecentWorkspaces() {
 }
 
 export async function removeRecentWorkspace(path) {
-  const res = await fetch(
+  const res = await apiFetch(
     `/api/workspace/recent?path=${encodeURIComponent(path)}`,
     { method: "DELETE" }
   );
@@ -325,7 +342,7 @@ export async function removeRecentWorkspace(path) {
 
 export async function browseWorkspace(path = "") {
   const qs = path ? `?path=${encodeURIComponent(path)}` : "";
-  const res = await fetch(`/api/workspace/browse${qs}`);
+  const res = await apiFetch(`/api/workspace/browse${qs}`);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.detail || `Failed to browse folder (${res.status})`);
@@ -339,7 +356,7 @@ export async function fetchWorkspaceFiles(workspace, query = "", limit = 25) {
     q: query,
     limit: String(limit),
   });
-  const res = await fetch(`/api/workspace/files?${qs.toString()}`);
+  const res = await apiFetch(`/api/workspace/files?${qs.toString()}`);
   if (!res.ok) {
     return { files: [] };
   }
@@ -347,7 +364,7 @@ export async function fetchWorkspaceFiles(workspace, query = "", limit = 25) {
 }
 
 export async function fetchGitStatus(workspace) {
-  const res = await fetch(
+  const res = await apiFetch(
     `/api/workspace/git/status?workspace=${encodeURIComponent(workspace)}`
   );
   if (!res.ok) {
@@ -359,7 +376,7 @@ export async function fetchGitStatus(workspace) {
 
 export async function fetchGitDiff(workspace, path) {
   const qs = new URLSearchParams({ workspace, path });
-  const res = await fetch(`/api/workspace/git/diff?${qs.toString()}`);
+  const res = await apiFetch(`/api/workspace/git/diff?${qs.toString()}`);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.detail || `Failed to load git diff (${res.status})`);
@@ -368,7 +385,7 @@ export async function fetchGitDiff(workspace, path) {
 }
 
 export async function revertGitFile(workspace, path) {
-  const res = await fetch("/api/workspace/git/revert", {
+  const res = await apiFetch("/api/workspace/git/revert", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ workspace, path }),
@@ -382,7 +399,7 @@ export async function revertGitFile(workspace, path) {
 
 export async function fetchSessions(query = "") {
   const qs = query ? `?q=${encodeURIComponent(query)}` : "";
-  const res = await fetch(`/api/sessions${qs}`);
+  const res = await apiFetch(`/api/sessions${qs}`);
   if (!res.ok) {
     throw new Error(`Failed to load sessions (${res.status})`);
   }
@@ -390,7 +407,7 @@ export async function fetchSessions(query = "") {
 }
 
 export async function createSession(body = {}) {
-  const res = await fetch("/api/sessions", {
+  const res = await apiFetch("/api/sessions", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -402,7 +419,7 @@ export async function createSession(body = {}) {
 }
 
 export async function fetchSession(sessionId) {
-  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`);
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}`);
   if (!res.ok) {
     throw new Error(`Failed to load session (${res.status})`);
   }
@@ -410,7 +427,7 @@ export async function fetchSession(sessionId) {
 }
 
 export async function renameSession(sessionId, title) {
-  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ title }),
@@ -422,7 +439,7 @@ export async function renameSession(sessionId, title) {
 }
 
 export async function updateSessionParams(sessionId, params) {
-  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(params),
@@ -435,7 +452,7 @@ export async function updateSessionParams(sessionId, params) {
 }
 
 export async function fetchPromptTemplates() {
-  const res = await fetch("/api/chat/templates");
+  const res = await apiFetch("/api/chat/templates");
   if (!res.ok) {
     throw new Error(`Failed to load prompt templates (${res.status})`);
   }
@@ -443,7 +460,7 @@ export async function fetchPromptTemplates() {
 }
 
 export async function savePromptTemplate(template) {
-  const res = await fetch("/api/chat/templates", {
+  const res = await apiFetch("/api/chat/templates", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(template),
@@ -456,7 +473,7 @@ export async function savePromptTemplate(template) {
 }
 
 export async function deletePromptTemplate(templateId) {
-  const res = await fetch(`/api/chat/templates/${encodeURIComponent(templateId)}`, {
+  const res = await apiFetch(`/api/chat/templates/${encodeURIComponent(templateId)}`, {
     method: "DELETE",
   });
   if (!res.ok) {
@@ -467,7 +484,7 @@ export async function deletePromptTemplate(templateId) {
 }
 
 export async function deleteSession(sessionId) {
-  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
     method: "DELETE",
   });
   if (!res.ok) {
@@ -477,7 +494,7 @@ export async function deleteSession(sessionId) {
 }
 
 export async function truncateSession(sessionId, keepCount) {
-  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/truncate`, {
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/truncate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ keep_count: keepCount }),
@@ -489,7 +506,7 @@ export async function truncateSession(sessionId, keepCount) {
 }
 
 export async function branchSession(sessionId, options = {}) {
-  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/branch`, {
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/branch`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(options),
@@ -501,7 +518,10 @@ export async function branchSession(sessionId, options = {}) {
 }
 
 export function getSessionExportUrl(sessionId, format = "md") {
-  return `/api/sessions/${encodeURIComponent(sessionId)}/export?format=${encodeURIComponent(format)}`;
+  const qs = new URLSearchParams({ format });
+  const token = getApiToken();
+  if (token) qs.set("token", token);
+  return `/api/sessions/${encodeURIComponent(sessionId)}/export?${qs.toString()}`;
 }
 
 /**
@@ -509,7 +529,7 @@ export function getSessionExportUrl(sessionId, format = "md") {
  * and `text/event-stream` SSE events (`thought`, `token`, `session`, `done`, `stopped`, `error`).
  */
 export async function streamChat(payload, handlers, signal) {
-  const res = await fetch("/api/chat/stream", {
+  const res = await apiFetch("/api/chat/stream", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

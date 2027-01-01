@@ -108,7 +108,7 @@
         </label>
 
         <label class="lock-toggle approval-toggle" title="Pause and request approval before shell commands, file writes, or write-capable MCP tools">
-          <input id="tool-approval-toggle" type="checkbox" />
+          <input id="tool-approval-toggle" type="checkbox" checked />
           <span>Tool Approval</span>
         </label>
 
@@ -242,12 +242,13 @@
         <input id="setting-ollama-url" type="text" /></label>
       <label class="field"><span>Gemini API Key (optional, stored locally)</span>
         <input id="setting-gemini-key" type="password" placeholder="AIza..." autocomplete="off" /></label>
+      <label class="check-field hidden" id="setting-clear-gemini-wrap"><input id="setting-clear-gemini-key" type="checkbox" /> Clear saved Gemini API key</label>
       <label class="field"><span>Host</span>
         <input id="setting-host" type="text" /></label>
       <label class="field"><span>Port</span>
         <input id="setting-port" type="number" min="1" max="65535" /></label>
       <label class="check-field"><input id="setting-local-only-lock" type="checkbox" /> Local-Only Lock</label>
-      <label class="check-field"><input id="setting-tool-approval" type="checkbox" /> Require approval before shell, file write, or write-capable MCP tools</label>
+      <label class="check-field"><input id="setting-tool-approval" type="checkbox" checked /> Require approval before shell, file write, or write-capable MCP tools</label>
       <label class="check-field"><input id="setting-lightweight" type="checkbox" /> Use <code>.lightweight()</code> preset for local models</label>
 
       <div class="settings-subsection">

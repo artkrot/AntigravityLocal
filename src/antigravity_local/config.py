@@ -11,7 +11,15 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
 
+from antigravity_local.services import secret_store
+
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def is_loopback_host(host: str) -> bool:
+    """Return True if *host* is a local loopback hostname or IP."""
+    cleaned = (host or "").strip().strip("[]").lower()
+    return cleaned in LOOPBACK_HOSTS
 
 
 def is_loopback_url(url: str) -> bool:
@@ -45,7 +53,7 @@ class AppSettings(BaseModel):
     ollama_url: str = Field(default="http://localhost:11434/v1")
     local_only_lock: bool = Field(default=True)
     use_lightweight_preset: bool = Field(default=True)
-    require_tool_approval: bool = Field(default=False)
+    require_tool_approval: bool = Field(default=True)
     gemini_api_key: str | None = Field(default=None)
     custom_endpoints: list[CustomEndpoint] = Field(default_factory=list)
     litert_model_paths: list[str] = Field(default_factory=list)
@@ -82,20 +90,46 @@ def get_settings_path() -> Path:
 
 
 def load_settings() -> AppSettings:
-    """Load settings from disk, returning defaults if missing or unreadable."""
+    """Load settings from disk, hydrating secrets from secret_store."""
     path = get_settings_path()
     if not path.exists():
-        return AppSettings()
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return AppSettings.model_validate(data)
-    except (OSError, ValueError, TypeError):
-        return AppSettings()
+        settings = AppSettings()
+    else:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            settings = AppSettings.model_validate(data)
+        except (OSError, ValueError, TypeError):
+            settings = AppSettings()
+
+    stored_gemini = secret_store.get_secret("gemini_api_key")
+    if stored_gemini is not None:
+        settings.gemini_api_key = stored_gemini
+
+    for ep in settings.custom_endpoints:
+        stored_ep_key = secret_store.get_secret(f"custom_endpoint:{ep.id}:api_key")
+        if stored_ep_key is not None:
+            ep.api_key = stored_ep_key
+
+    return settings
 
 
 def save_settings(settings: AppSettings) -> AppSettings:
-    """Persist settings to disk and return the saved model."""
+    """Persist settings (without plaintext secrets in settings.json) and return the model."""
+    secret_store.set_secret("gemini_api_key", settings.gemini_api_key)
+    for ep in settings.custom_endpoints:
+        secret_store.set_secret(f"custom_endpoint:{ep.id}:api_key", ep.api_key)
+
+    redacted = settings.model_copy(
+        update={
+            "gemini_api_key": None,
+            "custom_endpoints": [
+                ep.model_copy(update={"api_key": None}) for ep in settings.custom_endpoints
+            ],
+        }
+    )
+
     path = get_settings_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(settings.model_dump_json(indent=2), encoding="utf-8")
+    path.write_text(redacted.model_dump_json(indent=2), encoding="utf-8")
+    secret_store.restrict_file_permissions(path)
     return settings

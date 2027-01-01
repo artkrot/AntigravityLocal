@@ -256,7 +256,7 @@ def test_static_multimedia_comfyui_ui_assets_present() -> None:
     client = TestClient(create_app())
 
     html_resp = client.get("/")
-    assert html_resp.headers.get("cache-control") == "no-cache"
+    assert html_resp.headers.get("cache-control") == "no-store"
     html = html_resp.text
     assert "cap-search" in html
     assert "cap-bundles-bar" in html

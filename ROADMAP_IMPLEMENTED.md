@@ -8,6 +8,7 @@
 
 | Date | Release | Feature | Commit |
 |---|---|---|---|
+| 2027-01-01 | 0.2.0+ | Localhost security hardening: TrustedHost/Origin checks, per-launch bearer token, OS keyring/Credential Manager secret store, sanitized settings API, tool approval default on, `--allow-non-loopback` CLI guard, portable build exclusions | `feat/localhost-security-hardening` |
 | 2027-01-01 | 0.2.0+ | Performance: UI and event-loop optimizations; fixes for skills/MCP filtering, pinning, alphabetical sorting | `25a90d4` |
 | 2026-12-30 | 0.2.0 | Inline media previews, SSE heartbeats, skill/MCP capability bundles, ComfyUI quick-start | `0f4a15a` |
 | 2026-12-30 | 0.2.0 | In-UI help guide and README feature documentation; version bump to 0.2.0 | `5887241`, `b16c847` |
@@ -34,9 +35,12 @@
 - Optional cloud: dynamic Gemini model discovery (`GEMINI_API_KEY`) and authenticated `agy` CLI models.
 - SDK `.lightweight()` preset applied to local models.
 
-### Privacy
+### Privacy & Security
 - 3-state privacy badge (Local Only / Hybrid / Cloud).
 - Server-enforced Local-Only Lock (default on): rejects cloud providers, non-loopback endpoints, external Ollama pulls with `403`.
+- Localhost hardening: `TrustedHostMiddleware` + `Origin`/`Sec-Fetch-Site` checks, per-launch API bearer token injected into `/` (`no-store`), and CLI `--allow-non-loopback` opt-in guard.
+- Secret storage via OS keyring / Windows Credential Manager (or restricted `secrets.json` for portable/isolated configs); settings API masks secrets and never returns plaintext keys.
+- Portable zip build script explicitly excludes `.portable/`, `.venv/`, `.env`, `secrets.json`, `settings.json`, and key files.
 
 ### Hybrid Orchestration
 - Multi-role pipelines across local and cloud models; built-in and custom presets with per-role prompts, timeouts, retries, fallback models.
