@@ -100,7 +100,7 @@ async def _stream_single_role_attempt(
                 if chunk:
                     yield {"event": "token", "data": {"text": chunk}}
         else:
-            bridge = _SessionHookBridge()
+            bridge = _SessionHookBridge(workspace=workspace)
             hooks = build_session_hooks(session_id, bridge, manager._pending_approvals)
             config = build_agent_config(
                 model,

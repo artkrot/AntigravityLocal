@@ -66,6 +66,7 @@ import {
   loadFolderBrowser,
   refreshCapabilities,
   refreshCapabilityBundles,
+  refreshCheckpoints,
   refreshGitChanges,
   refreshRecentWorkspaces,
   renderAtMenu,
@@ -278,12 +279,13 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
         },
         onToolApprovalRequired: (data) => {
           setStatus(`Approval required for tool: ${data.name}`);
-          assistant.requestToolApproval(data, async (approved) => {
+          assistant.requestToolApproval(data, async (approved, acceptedHunkIds = null) => {
             try {
               await respondToToolApproval(
                 data.approval_id,
                 approved,
-                approved ? null : "Denied by user in UI."
+                approved ? null : "Denied by user in UI.",
+                acceptedHunkIds
               );
               return true;
             } catch (err) {
@@ -292,6 +294,9 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
               return msg.includes("not found") || msg.includes("already resolved");
             }
           });
+        },
+        onCheckpointCreated: () => {
+          refreshCheckpoints();
         },
         onToolApprovalResolved: (data) => {
           assistant.resolveToolApproval(data);
@@ -484,6 +489,7 @@ async function init() {
   });
 
   els.refreshGitBtn?.addEventListener("click", refreshGitChanges);
+  els.refreshCheckpointsBtn?.addEventListener("click", refreshCheckpoints);
   els.diffCloseBtn?.addEventListener("click", () => {
     els.diffModal.classList.add("hidden");
     state.activeDiffPath = null;
@@ -937,6 +943,7 @@ async function init() {
     refreshRecentWorkspaces(),
     refreshCapabilities(),
     refreshCapabilityBundles(),
+    refreshCheckpoints(),
     refreshSessionList(),
     refreshOrchestrationPresets(),
     refreshPromptTemplates(),

@@ -82,6 +82,7 @@ class ToolApprovalRequest(BaseModel):
     approval_id: str = Field(min_length=1)
     approved: bool
     reason: str | None = Field(default=None)
+    accepted_hunk_ids: list[int] | None = Field(default=None)
 
 
 class PlanApprovalRequest(BaseModel):
@@ -538,10 +539,15 @@ async def chat_stop(payload: ChatStopRequest) -> dict[str, bool]:
 @router.post("/tool-approval")
 async def chat_tool_approval(payload: ToolApprovalRequest) -> dict[str, Any]:
     """Approve or deny a paused tool call waiting on human-in-the-loop review."""
+    resolve_kwargs: dict[str, Any] = {
+        "approved": payload.approved,
+        "reason": payload.reason,
+    }
+    if payload.accepted_hunk_ids is not None:
+        resolve_kwargs["accepted_hunk_ids"] = payload.accepted_hunk_ids
     resolved = agent_manager.resolve_tool_approval(
         payload.approval_id,
-        approved=payload.approved,
-        reason=payload.reason,
+        **resolve_kwargs,
     )
     if not resolved:
         raise HTTPException(

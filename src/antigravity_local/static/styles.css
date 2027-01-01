@@ -1962,3 +1962,79 @@ select:focus, input:focus, textarea:focus {
 .media-preview-caption a:hover {
   text-decoration: underline;
 }
+
+/* Checkpoints & per-hunk diff review */
+.checkpoints-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+.checkpoint-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+}
+
+.checkpoint-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.hunk-review {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.hunk-item {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg-input);
+}
+
+.hunk-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.hunk-lines {
+  margin: 0;
+  padding: 6px 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-x: auto;
+}
+
+.hunk-line-add {
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--green);
+}
+
+.hunk-line-del {
+  background: rgba(239, 68, 68, 0.16);
+  color: var(--danger);
+}

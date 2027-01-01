@@ -18,6 +18,14 @@ from antigravity_local.services.capability_bundles import (
     list_bundles,
     save_bundle,
 )
+from antigravity_local.services.checkpoints import (
+    create_file_checkpoint,
+    get_checkpoint_diff,
+    list_checkpoints,
+    resolve_target_in_workspace,
+    restore_checkpoint,
+)
+from antigravity_local.services.diff_review import apply_selected_hunks, compute_hunks
 from antigravity_local.services.git_workspace import (
     browse_directory,
     get_git_file_diff,
@@ -46,6 +54,30 @@ class GitRevertRequest(BaseModel):
 
     workspace: str
     path: str
+
+
+class CheckpointRestoreRequest(BaseModel):
+    """Request body for restoring a file checkpoint."""
+
+    session_id: str
+
+
+class DiffReviewPreviewRequest(BaseModel):
+    """Request body for previewing per-hunk diffs of a proposed file write."""
+
+    workspace: str
+    path: str
+    proposed_content: str
+
+
+class DiffReviewApplyRequest(BaseModel):
+    """Request body for selectively applying accepted diff hunks."""
+
+    workspace: str
+    path: str
+    proposed_content: str
+    accepted_hunk_ids: list[int]
+    session_id: str | None = None
 
 
 @router.get("/capabilities")
@@ -318,3 +350,97 @@ def workspace_delete_bundle(bundle_id: str) -> dict:
             detail=f"Bundle '{bundle_id}' not found.",
         )
     return {"deleted": True, "id": bundle_id}
+
+
+@router.get("/checkpoints")
+def workspace_list_checkpoints(session_id: str = Query(..., min_length=1)) -> dict:
+    """List pre-edit file checkpoints for *session_id* (newest first)."""
+    return {"checkpoints": [c.model_dump() for c in list_checkpoints(session_id)]}
+
+
+@router.get("/checkpoints/{checkpoint_id}/diff")
+def workspace_checkpoint_diff(
+    checkpoint_id: str,
+    session_id: str = Query(..., min_length=1),
+) -> dict:
+    """Return the unified diff between a checkpoint snapshot and current file."""
+    try:
+        return get_checkpoint_diff(session_id, checkpoint_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/checkpoints/{checkpoint_id}/restore")
+def workspace_restore_checkpoint(
+    checkpoint_id: str,
+    payload: CheckpointRestoreRequest,
+) -> dict:
+    """Roll back a workspace file to its pre-edit checkpoint state."""
+    try:
+        rec = restore_checkpoint(payload.session_id, checkpoint_id)
+        return {"restored": True, "checkpoint": rec.model_dump()}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/diff-review/preview")
+def workspace_diff_review_preview(payload: DiffReviewPreviewRequest) -> dict:
+    """Compute per-hunk unified diffs for a proposed file write."""
+    resolved_pair = resolve_target_in_workspace(payload.workspace, payload.path)
+    if resolved_pair is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Target path is invalid or outside workspace.",
+        )
+    target_path, rel_posix = resolved_pair
+    old_text = (
+        target_path.read_text(encoding="utf-8", errors="replace")
+        if target_path.is_file()
+        else ""
+    )
+    hunks = compute_hunks(old_text, payload.proposed_content, rel_posix)
+    return {"path": rel_posix, "hunks": [h.model_dump() for h in hunks]}
+
+
+@router.post("/diff-review/apply")
+def workspace_diff_review_apply(payload: DiffReviewApplyRequest) -> dict:
+    """Selectively apply accepted diff hunks to a workspace file."""
+    resolved_pair = resolve_target_in_workspace(payload.workspace, payload.path)
+    if resolved_pair is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Target path is invalid or outside workspace.",
+        )
+    target_path, rel_posix = resolved_pair
+    old_text = (
+        target_path.read_text(encoding="utf-8", errors="replace")
+        if target_path.is_file()
+        else ""
+    )
+    hunks = compute_hunks(old_text, payload.proposed_content, rel_posix)
+    accepted = set(payload.accepted_hunk_ids)
+    cp_dict = None
+    if accepted and hunks:
+        if payload.session_id:
+            cp = create_file_checkpoint(
+                payload.session_id,
+                payload.workspace,
+                rel_posix,
+                "diff_review",
+            )
+            if cp is not None:
+                cp_dict = cp.model_dump()
+        merged = apply_selected_hunks(old_text, payload.proposed_content, accepted)
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        target_path.write_text(merged, encoding="utf-8")
+
+    return {
+        "path": rel_posix,
+        "applied_hunks": len(accepted & {h.id for h in hunks}),
+        "total_hunks": len(hunks),
+        "checkpoint": cp_dict,
+    }
