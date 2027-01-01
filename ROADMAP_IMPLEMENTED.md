@@ -8,6 +8,7 @@
 
 | Date | Release | Feature | Commit |
 |---|---|---|---|
+| 2027-01-01 | 0.2.0+ | SQLite session storage & search: SQLite + FTS5 full-text search, automatic legacy JSON migration, session pinning/folders/tags, paginated transcript API and lazy-loading UI | `feat/sqlite-session-storage-search` |
 | 2027-01-01 | 0.2.0+ | Context compaction & project memory: automatic context-window compaction + manual `/compact`, per-workspace `AGENTS.md`/rules auto-loading, and local workspace RAG via LM Studio/Ollama embeddings with lexical fallback | `feat/context-compaction-project-memory` |
 | 2027-01-01 | 0.2.0+ | Checkpoints, undo & diff review: pre-edit file snapshots with one-click rollback, per-hunk unified diff preview and selective hunk apply in tool approvals and workspace API | `feat/checkpoints-undo-diff-review` |
 | 2027-01-01 | 0.2.0+ | Code quality, CI & maintainability: modularized `agent_manager` and `app.js` ES modules, narrowed exception handlers + logging, added `ruff`, `mypy`, `.pre-commit-config.yaml`, GitHub Actions CI, `CHANGELOG.md`, updated `PROJECT_PLAN.md` | `feat/code-quality-ci-maintainability` |
@@ -50,7 +51,8 @@
 - Plan gate (review/edit plan) and interactive recovery (retry with model override, fallback, abort).
 
 ### Conversations
-- Auto-saved JSON sessions with search, rename, delete, multi-turn memory.
+- SQLite + FTS5 session storage (`sessions.db` with WAL mode) and automatic legacy JSON migration; fast full-text search, pinning, folders, and tags.
+- Paginated transcript endpoint (`GET /api/sessions/{id}/messages`) and lazy-loading "Load earlier messages" UI for long conversations.
 - Edit and resend, regenerate (optionally with another model), branch from any message, export as Markdown/JSON.
 
 ### Tools & Safety

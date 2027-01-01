@@ -1,10 +1,11 @@
-"""Local JSON session persistence for Antigravity Local."""
+"""SQLite + FTS5 session persistence for Antigravity Local."""
 
 from __future__ import annotations
 
 import json
-import os
+import logging
 import re
+import sqlite3
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,7 +15,11 @@ from pydantic import BaseModel, Field
 
 from antigravity_local.config import get_config_dir
 
+logger = logging.getLogger(__name__)
+
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_TAG_SEP = "\x1f"
+_FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
 
 
 def _utc_now_iso() -> str:
@@ -26,7 +31,7 @@ def _new_message_id() -> str:
 
 
 def validate_session_id(session_id: str) -> str:
-    """Validate that *session_id* is safe for use as a filename stem."""
+    """Validate that *session_id* is safe for use as a session identifier."""
     if not isinstance(session_id, str) or not SESSION_ID_RE.match(session_id):
         raise ValueError(
             "Invalid session_id: must be 1-128 characters of letters, digits, '-' or '_'."
@@ -80,6 +85,9 @@ class SessionRecord(BaseModel):
     max_tokens: int | None = Field(default=None, ge=1, le=1_000_000)
     parent_session_id: str | None = Field(default=None)
     branched_from_message_id: str | None = Field(default=None)
+    tags: list[str] = Field(default_factory=list)
+    folder: str | None = Field(default=None)
+    pinned: bool = Field(default=False)
     messages: list[ChatMessage] = Field(default_factory=list)
 
 
@@ -95,67 +103,302 @@ class SessionSummary(BaseModel):
     provider: str | None = Field(default=None)
     mode: Literal["single", "orchestration"] = Field(default="single")
     parent_session_id: str | None = Field(default=None)
+    tags: list[str] = Field(default_factory=list)
+    folder: str | None = Field(default=None)
+    pinned: bool = Field(default=False)
     preview: str = Field(default="")
 
 
 def get_sessions_dir() -> Path:
-    """Return the sessions storage directory under the local config dir."""
+    """Return the legacy JSON sessions directory under the local config dir."""
     return get_config_dir() / "sessions"
 
 
-def _session_path(session_id: str) -> Path:
-    safe_id = validate_session_id(session_id)
-    return get_sessions_dir() / f"{safe_id}.json"
+def get_sessions_db_path() -> Path:
+    """Return the SQLite database path for sessions."""
+    return get_config_dir() / "sessions.db"
 
 
-# Cache keyed by resolved session file Path -> (st_mtime_ns, st_size, summary, search_blob)
-_SESSION_SUMMARY_CACHE: dict[Path, tuple[int, int, SessionSummary, str]] = {}
+def _normalize_tags(tags: list[str] | None) -> list[str]:
+    if not tags:
+        return []
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for raw in tags:
+        item = str(raw).strip()
+        if item and item not in seen:
+            seen.add(item)
+            cleaned.append(item)
+    return cleaned
 
 
-def _build_search_blob(session: SessionRecord) -> str:
-    return (session.title + "\n" + "\n".join(m.content for m in session.messages)).lower()
+def _encode_tags(tags: list[str]) -> str:
+    return _TAG_SEP.join(_normalize_tags(tags))
 
 
-def _update_summary_cache(path: Path, session: SessionRecord) -> None:
-    try:
-        st = path.stat()
-    except OSError:
-        _SESSION_SUMMARY_CACHE.pop(path, None)
+def _decode_tags(tags_csv: str | None) -> list[str]:
+    if not tags_csv:
+        return []
+    return [t for t in tags_csv.split(_TAG_SEP) if t]
+
+
+def _build_preview(messages: list[ChatMessage]) -> str:
+    if not messages:
+        return ""
+    return " ".join(messages[-1].content.split())[:100]
+
+
+def _build_body_text(messages: list[ChatMessage]) -> str:
+    return "\n".join(m.content for m in messages if m.content)
+
+
+def _init_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS sessions (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            mode TEXT NOT NULL,
+            model TEXT,
+            provider TEXT,
+            workspace TEXT,
+            system_prompt TEXT,
+            temperature REAL,
+            max_tokens INTEGER,
+            parent_session_id TEXT,
+            branched_from_message_id TEXT,
+            folder TEXT,
+            tags_csv TEXT NOT NULL DEFAULT '',
+            pinned INTEGER NOT NULL DEFAULT 0,
+            message_count INTEGER NOT NULL DEFAULT 0,
+            preview TEXT NOT NULL DEFAULT '',
+            messages_json TEXT NOT NULL DEFAULT '[]'
+        );
+        CREATE INDEX IF NOT EXISTS idx_sessions_pin_updated
+            ON sessions(pinned DESC, updated_at DESC);
+        CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5(
+            session_id UNINDEXED,
+            title,
+            folder,
+            tags,
+            body
+        );
+        """
+    )
+
+
+def _upsert_session_row(conn: sqlite3.Connection, session: SessionRecord) -> None:
+    norm_tags = _normalize_tags(session.tags)
+    session.tags = norm_tags
+    clean_folder = (session.folder or "").strip() or None
+    session.folder = clean_folder
+    preview = _build_preview(session.messages)
+    messages_json = json.dumps(
+        [m.model_dump() for m in session.messages],
+        ensure_ascii=False,
+    )
+    conn.execute(
+        """
+        INSERT INTO sessions (
+            id, title, created_at, updated_at, mode, model, provider,
+            workspace, system_prompt, temperature, max_tokens,
+            parent_session_id, branched_from_message_id,
+            folder, tags_csv, pinned, message_count, preview, messages_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            title = excluded.title,
+            updated_at = excluded.updated_at,
+            mode = excluded.mode,
+            model = excluded.model,
+            provider = excluded.provider,
+            workspace = excluded.workspace,
+            system_prompt = excluded.system_prompt,
+            temperature = excluded.temperature,
+            max_tokens = excluded.max_tokens,
+            parent_session_id = excluded.parent_session_id,
+            branched_from_message_id = excluded.branched_from_message_id,
+            folder = excluded.folder,
+            tags_csv = excluded.tags_csv,
+            pinned = excluded.pinned,
+            message_count = excluded.message_count,
+            preview = excluded.preview,
+            messages_json = excluded.messages_json
+        """,
+        (
+            session.id,
+            session.title,
+            session.created_at,
+            session.updated_at,
+            session.mode,
+            session.model,
+            session.provider,
+            session.workspace,
+            session.system_prompt,
+            session.temperature,
+            session.max_tokens,
+            session.parent_session_id,
+            session.branched_from_message_id,
+            clean_folder,
+            _encode_tags(norm_tags),
+            1 if session.pinned else 0,
+            len(session.messages),
+            preview,
+            messages_json,
+        ),
+    )
+    conn.execute("DELETE FROM sessions_fts WHERE session_id = ?", (session.id,))
+    conn.execute(
+        "INSERT INTO sessions_fts (session_id, title, folder, tags, body) VALUES (?, ?, ?, ?, ?)",
+        (
+            session.id,
+            session.title,
+            clean_folder or "",
+            " ".join(norm_tags),
+            _build_body_text(session.messages),
+        ),
+    )
+
+
+def _migrate_legacy_json_if_needed(conn: sqlite3.Connection) -> None:
+    sessions_dir = get_sessions_dir()
+    if not sessions_dir.is_dir():
         return
-    _SESSION_SUMMARY_CACHE[path] = (
-        st.st_mtime_ns,
-        st.st_size,
-        _to_summary(session),
-        _build_search_blob(session),
+    json_files = sorted(sessions_dir.glob("*.json"))
+    if not json_files:
+        return
+
+    for path in json_files:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            session = SessionRecord.model_validate(data)
+            validate_session_id(session.id)
+        except (OSError, ValueError, TypeError) as exc:
+            logger.warning("Skipping unreadable legacy session file %s: %s", path, exc)
+            continue
+
+        exists = conn.execute(
+            "SELECT 1 FROM sessions WHERE id = ?",
+            (session.id,),
+        ).fetchone()
+        if exists is None:
+            _upsert_session_row(conn, session)
+
+        migrated_path = path.with_suffix(".json.migrated")
+        try:
+            path.rename(migrated_path)
+        except OSError as exc:
+            logger.debug("Could not rename migrated session %s: %s", path, exc)
+
+
+def _connect(*, migrate: bool = True) -> sqlite3.Connection:
+    db_path = get_sessions_db_path()
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path, timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    _init_schema(conn)
+    if migrate:
+        with conn:
+            _migrate_legacy_json_if_needed(conn)
+    return conn
+
+
+def _row_to_summary(row: sqlite3.Row) -> SessionSummary:
+    return SessionSummary(
+        id=row["id"],
+        title=row["title"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        message_count=int(row["message_count"]),
+        model=row["model"],
+        provider=row["provider"],
+        mode=row["mode"],
+        parent_session_id=row["parent_session_id"],
+        tags=_decode_tags(row["tags_csv"]),
+        folder=row["folder"],
+        pinned=bool(row["pinned"]),
+        preview=row["preview"] or "",
+    )
+
+
+def _row_to_record(row: sqlite3.Row) -> SessionRecord:
+    raw_msgs = json.loads(row["messages_json"] or "[]")
+    messages = [ChatMessage.model_validate(m) for m in raw_msgs]
+    return SessionRecord(
+        id=row["id"],
+        title=row["title"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        mode=row["mode"],
+        model=row["model"],
+        provider=row["provider"],
+        workspace=row["workspace"],
+        system_prompt=row["system_prompt"],
+        temperature=row["temperature"],
+        max_tokens=row["max_tokens"],
+        parent_session_id=row["parent_session_id"],
+        branched_from_message_id=row["branched_from_message_id"],
+        tags=_decode_tags(row["tags_csv"]),
+        folder=row["folder"],
+        pinned=bool(row["pinned"]),
+        messages=messages,
     )
 
 
 def save_session(session: SessionRecord) -> SessionRecord:
-    """Persist *session* atomically to disk and return it."""
-    path = _session_path(session.id)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """Persist *session* atomically to SQLite and return it."""
+    validate_session_id(session.id)
     session.updated_at = _utc_now_iso()
-    tmp_path = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    conn = _connect()
     try:
-        tmp_path.write_text(session.model_dump_json(indent=2), encoding="utf-8")
-        os.replace(tmp_path, path)
+        with conn:
+            _upsert_session_row(conn, session)
     finally:
-        if tmp_path.exists():
-            tmp_path.unlink(missing_ok=True)
-    _update_summary_cache(path, session)
+        conn.close()
     return session
 
 
 def get_session(session_id: str) -> SessionRecord | None:
-    """Load and return a persisted session, or None if missing/unreadable."""
-    path = _session_path(session_id)
-    if not path.is_file():
-        return None
+    """Load and return a persisted session, or None if missing."""
+    safe_id = validate_session_id(session_id)
+    conn = _connect()
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return SessionRecord.model_validate(data)
-    except (OSError, ValueError, TypeError):
+        row = conn.execute(
+            "SELECT * FROM sessions WHERE id = ?",
+            (safe_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return _row_to_record(row)
+    finally:
+        conn.close()
+
+
+def get_session_messages_page(
+    session_id: str,
+    *,
+    limit: int = 40,
+    before: int | None = None,
+) -> dict[str, Any] | None:
+    """Return a paginated slice of messages for *session_id*."""
+    session = get_session(session_id)
+    if session is None:
         return None
+    total = len(session.messages)
+    end_idx = total if before is None else max(0, min(before, total))
+    start_idx = max(0, end_idx - max(1, limit))
+    page = [m.model_dump() for m in session.messages[start_idx:end_idx]]
+    return {
+        "session_id": session.id,
+        "total_messages": total,
+        "start_index": start_idx,
+        "end_index": end_idx,
+        "has_more": start_idx > 0,
+        "messages": page,
+    }
 
 
 def create_session(
@@ -166,6 +409,9 @@ def create_session(
     model: str | None = None,
     provider: str | None = None,
     workspace: str | None = None,
+    folder: str | None = None,
+    tags: list[str] | None = None,
+    pinned: bool = False,
 ) -> SessionRecord:
     """Create, persist, and return a new SessionRecord."""
     sid = validate_session_id(session_id) if session_id is not None else uuid.uuid4().hex
@@ -180,6 +426,9 @@ def create_session(
         model=model,
         provider=provider,
         workspace=workspace,
+        folder=(folder or "").strip() or None,
+        tags=_normalize_tags(tags),
+        pinned=pinned,
     )
     return save_session(record)
 
@@ -214,72 +463,68 @@ def _derive_auto_title(content: str) -> str:
     return collapsed[:57].rstrip() + "..."
 
 
-def _to_summary(session: SessionRecord) -> SessionSummary:
-    preview = ""
-    if session.messages:
-        last_text = " ".join(session.messages[-1].content.split())
-        preview = last_text[:100]
-    return SessionSummary(
-        id=session.id,
-        title=session.title,
-        created_at=session.created_at,
-        updated_at=session.updated_at,
-        message_count=len(session.messages),
-        model=session.model,
-        provider=session.provider,
-        mode=session.mode,
-        parent_session_id=session.parent_session_id,
-        preview=preview,
-    )
+def _build_fts_match(query: str) -> str | None:
+    tokens = _FTS_TOKEN_RE.findall(query)
+    if not tokens:
+        return None
+    return " AND ".join(f'"{tok}"*' for tok in tokens)
 
 
-def list_sessions(query: str | None = None) -> list[SessionSummary]:
-    """List saved sessions sorted by updated_at descending, optionally filtered."""
-    sessions_dir = get_sessions_dir()
-    if not sessions_dir.is_dir():
-        return []
+def list_sessions(
+    query: str | None = None,
+    *,
+    folder: str | None = None,
+    tag: str | None = None,
+    pinned_only: bool = False,
+) -> list[SessionSummary]:
+    """List saved sessions sorted by pinned DESC, updated_at DESC, optionally filtered."""
+    conn = _connect()
+    try:
+        clauses: list[str] = []
+        params: list[Any] = []
 
-    needle = (query or "").strip().lower()
-    summaries: list[SessionSummary] = []
+        if folder is not None and folder.strip():
+            clauses.append("s.folder = ?")
+            params.append(folder.strip())
+        if pinned_only:
+            clauses.append("s.pinned = 1")
 
-    current_paths = list(sessions_dir.glob("*.json"))
-    current_set = set(current_paths)
-    for cached_path in list(_SESSION_SUMMARY_CACHE.keys()):
-        if cached_path.parent == sessions_dir and cached_path not in current_set:
-            _SESSION_SUMMARY_CACHE.pop(cached_path, None)
+        needle = (query or "").strip()
+        if needle:
+            fts_expr = _build_fts_match(needle)
+            like_pattern = f"%{needle.lower()}%"
+            if fts_expr:
+                clauses.append(
+                    "(s.id IN (SELECT session_id FROM sessions_fts WHERE sessions_fts MATCH ?) "
+                    "OR LOWER(s.title) LIKE ? OR LOWER(COALESCE(s.folder, '')) LIKE ? "
+                    "OR LOWER(s.tags_csv) LIKE ? OR LOWER(s.messages_json) LIKE ?)"
+                )
+                params.extend([fts_expr, like_pattern, like_pattern, like_pattern, like_pattern])
+            else:
+                clauses.append(
+                    "(LOWER(s.title) LIKE ? OR LOWER(COALESCE(s.folder, '')) LIKE ? "
+                    "OR LOWER(s.tags_csv) LIKE ? OR LOWER(s.messages_json) LIKE ?)"
+                )
+                params.extend([like_pattern, like_pattern, like_pattern, like_pattern])
 
-    for path in current_paths:
-        try:
-            st = path.stat()
-        except OSError:
-            _SESSION_SUMMARY_CACHE.pop(path, None)
-            continue
-
-        cached = _SESSION_SUMMARY_CACHE.get(path)
-        if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
-            summary, search_blob = cached[2], cached[3]
-        else:
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                session = SessionRecord.model_validate(data)
-            except (OSError, ValueError, TypeError):
-                continue
-            summary = _to_summary(session)
-            search_blob = _build_search_blob(session)
-            _SESSION_SUMMARY_CACHE[path] = (
-                st.st_mtime_ns,
-                st.st_size,
-                summary,
-                search_blob,
-            )
-
-        if needle and needle not in search_blob:
-            continue
-
-        summaries.append(summary)
-
-    summaries.sort(key=lambda s: s.updated_at, reverse=True)
-    return summaries
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = (
+            "SELECT s.id, s.title, s.created_at, s.updated_at, s.mode, s.model, "
+            "s.provider, s.parent_session_id, s.folder, s.tags_csv, s.pinned, "
+            "s.message_count, s.preview "
+            f"FROM sessions s {where_sql} "
+            "ORDER BY s.pinned DESC, s.updated_at DESC"
+        )
+        rows = conn.execute(sql, params).fetchall()
+        summaries = [_row_to_summary(row) for row in rows]
+        if tag is not None and tag.strip():
+            target_tag = tag.strip().lower()
+            summaries = [
+                s for s in summaries if any(t.lower() == target_tag for t in s.tags)
+            ]
+        return summaries
+    finally:
+        conn.close()
 
 
 def rename_session(session_id: str, title: str) -> SessionRecord | None:
@@ -301,22 +546,32 @@ def update_session_params(
     system_prompt: str | None = None,
     temperature: float | None = None,
     max_tokens: int | None = None,
+    tags: list[str] | None = None,
+    folder: str | None = None,
+    pinned: bool | None = None,
     fields_set: set[str] | None = None,
 ) -> SessionRecord | None:
-    """Update title and/or per-session generation parameters on an existing session."""
+    """Update title, organization metadata, and/or generation parameters on a session."""
     session = get_session(session_id)
     if session is None:
         return None
-    provided = fields_set if fields_set is not None else {
-        k
-        for k, v in (
-            ("title", title),
-            ("system_prompt", system_prompt),
-            ("temperature", temperature),
-            ("max_tokens", max_tokens),
-        )
-        if v is not None
-    }
+    provided = (
+        fields_set
+        if fields_set is not None
+        else {
+            k
+            for k, v in (
+                ("title", title),
+                ("system_prompt", system_prompt),
+                ("temperature", temperature),
+                ("max_tokens", max_tokens),
+                ("tags", tags),
+                ("folder", folder),
+                ("pinned", pinned),
+            )
+            if v is not None
+        }
+    )
     if "title" in provided:
         clean_title = (title or "").strip()
         if not clean_title:
@@ -329,17 +584,26 @@ def update_session_params(
         session.temperature = temperature
     if "max_tokens" in provided:
         session.max_tokens = max_tokens
+    if "tags" in provided:
+        session.tags = _normalize_tags(tags)
+    if "folder" in provided:
+        session.folder = (folder or "").strip() or None
+    if "pinned" in provided and pinned is not None:
+        session.pinned = bool(pinned)
     return save_session(session)
 
 
 def delete_session(session_id: str) -> bool:
-    """Delete a persisted session file. Returns True if it existed."""
-    path = _session_path(session_id)
-    _SESSION_SUMMARY_CACHE.pop(path, None)
-    if not path.is_file():
-        return False
-    path.unlink()
-    return True
+    """Delete a persisted session. Returns True if it existed."""
+    safe_id = validate_session_id(session_id)
+    conn = _connect()
+    try:
+        with conn:
+            cur = conn.execute("DELETE FROM sessions WHERE id = ?", (safe_id,))
+            conn.execute("DELETE FROM sessions_fts WHERE session_id = ?", (safe_id,))
+            return cur.rowcount > 0
+    finally:
+        conn.close()
 
 
 def append_message(
@@ -430,6 +694,8 @@ def branch_session(
         model=source.model,
         provider=source.provider,
         workspace=source.workspace,
+        folder=source.folder,
+        tags=list(source.tags),
         parent_session_id=source.id,
         branched_from_message_id=cutoff_msg.id if cutoff_msg else None,
         messages=copied_messages,
@@ -458,6 +724,10 @@ def export_session_markdown(session: SessionRecord) -> str:
         lines.append(f"- **Model:** `{model_label}`")
     if session.workspace:
         lines.append(f"- **Workspace:** `{session.workspace}`")
+    if session.folder:
+        lines.append(f"- **Folder:** `{session.folder}`")
+    if session.tags:
+        lines.append(f"- **Tags:** {', '.join(f'`{t}`' for t in session.tags)}")
     if session.parent_session_id:
         lines.append(f"- **Branched From:** `{session.parent_session_id}`")
 

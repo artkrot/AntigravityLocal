@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added `--allow-non-loopback` CLI guard refusing non-loopback `--host` bindings without explicit opt-in (`__main__.py`).
   - Added OS keyring / Windows Credential Manager / restricted `secrets.json` storage (`services/secret_store.py`) and sanitized settings API responses (`api/settings.py`).
   - Enabled `require_tool_approval` by default and added post-staging secret/user-data checks to `scripts/build_portable_package.ps1`.
+- **SQLite Session Storage & Search:**
+  - Migrated session persistence to SQLite + FTS5 (`sessions.db`, WAL mode) with automatic idempotent migration from legacy `.json` session files (`services/session_store.py`).
+  - Added session pinning, folders, and tags with filtered listing (`GET /api/sessions?folder=...&tag=...&pinned_only=true`) and UI controls.
+  - Added transcript pagination (`GET /api/sessions/{id}/messages`) and lazy-loading "Load earlier messages" UI for long conversations.
 - **Context Compaction & Project Memory:**
   - Added automatic context-window compaction (`services/context_memory.py`, `context_compacted` SSE event) and manual `POST /api/sessions/{id}/compact` endpoint + UI button.
   - Added automatic per-workspace project memory loading (`AGENTS.md`, `CLAUDE.md`, `.antigravity/rules/*.md`).

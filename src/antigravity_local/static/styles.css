@@ -2038,3 +2038,29 @@ select:focus, input:focus, textarea:focus {
   background: rgba(239, 68, 68, 0.16);
   color: var(--danger);
 }
+
+/* SQLite session pinning, folders, tags & transcript pagination */
+#session-folder-filter {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.session-row.pinned {
+  border-left: 2px solid var(--accent);
+}
+
+.session-meta-chip {
+  display: inline-block;
+  padding: 1px 5px;
+  margin-left: 4px;
+  border-radius: 4px;
+  font-size: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.load-earlier-btn {
+  display: block;
+  margin: 0 auto 12px auto;
+}

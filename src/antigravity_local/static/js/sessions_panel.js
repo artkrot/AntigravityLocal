@@ -6,6 +6,7 @@ import {
   fetchSessions,
   getSessionExportUrl,
   renameSession,
+  updateSessionParams,
 } from './api.js';
 import {
   appendUserMessage,
@@ -18,7 +19,9 @@ import { refreshCapabilities, refreshCheckpoints } from './workspace_panel.js';
 
 export async function refreshSessionList(query = state.sessionSearch) {
   try {
-    const data = await fetchSessions(query);
+    const data = await fetchSessions(query, {
+      folder: state.sessionFolderFilter || undefined,
+    });
     state.sessions = data.sessions || [];
     renderSessionList();
   } catch (err) {
@@ -26,12 +29,32 @@ export async function refreshSessionList(query = state.sessionSearch) {
   }
 }
 
+function syncFolderFilterOptions() {
+  if (!els.sessionFolderFilter) return;
+  const current = state.sessionFolderFilter || "";
+  const folders = Array.from(
+    new Set(state.sessions.map((s) => s.folder).filter(Boolean))
+  ).sort();
+  if (current && !folders.includes(current)) {
+    folders.unshift(current);
+  }
+  els.sessionFolderFilter.innerHTML = `<option value="">All folders</option>`;
+  for (const f of folders) {
+    const opt = document.createElement("option");
+    opt.value = f;
+    opt.textContent = f;
+    els.sessionFolderFilter.appendChild(opt);
+  }
+  els.sessionFolderFilter.value = current;
+}
+
 export function renderSessionList() {
+  syncFolderFilterOptions();
   els.sessionList.innerHTML = "";
   const hasItems = state.sessions.length > 0;
   els.sessionEmpty.classList.toggle("hidden", hasItems);
   if (!hasItems) {
-    els.sessionEmpty.textContent = state.sessionSearch
+    els.sessionEmpty.textContent = state.sessionSearch || state.sessionFolderFilter
       ? "No matching conversations."
       : "No saved conversations yet.";
     return;
@@ -40,6 +63,7 @@ export function renderSessionList() {
   for (const s of state.sessions) {
     const li = document.createElement("li");
     li.className = "session-row";
+    if (s.pinned) li.classList.add("pinned");
     if (s.id === state.sessionId) li.classList.add("active");
 
     const openBtn = document.createElement("button");
@@ -49,11 +73,23 @@ export function renderSessionList() {
 
     const titleSpan = document.createElement("span");
     titleSpan.className = "session-title-text";
-    titleSpan.textContent = s.title || "New Chat";
+    titleSpan.textContent = `${s.pinned ? "📌 " : ""}${s.title || "New Chat"}`;
 
     const metaSpan = document.createElement("span");
     metaSpan.className = "session-meta";
     metaSpan.textContent = `${s.message_count} msg${s.message_count === 1 ? "" : "s"}`;
+    if (s.folder) {
+      const fChip = document.createElement("span");
+      fChip.className = "session-meta-chip";
+      fChip.textContent = s.folder;
+      metaSpan.appendChild(fChip);
+    }
+    for (const t of (s.tags || []).slice(0, 2)) {
+      const tChip = document.createElement("span");
+      tChip.className = "session-meta-chip";
+      tChip.textContent = `#${t}`;
+      metaSpan.appendChild(tChip);
+    }
     if (s.parent_session_id) {
       const tag = document.createElement("span");
       tag.className = "branch-tag";
@@ -68,6 +104,50 @@ export function renderSessionList() {
 
     const actions = document.createElement("div");
     actions.className = "session-actions";
+
+    const pinBtn = document.createElement("button");
+    pinBtn.type = "button";
+    pinBtn.className = "session-action-btn";
+    pinBtn.title = s.pinned ? "Unpin" : "Pin";
+    pinBtn.textContent = "📌";
+    pinBtn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      try {
+        await updateSessionParams(s.id, { pinned: !s.pinned });
+        await refreshSessionList();
+      } catch (err) {
+        setStatus(err.message);
+      }
+    });
+
+    const orgBtn = document.createElement("button");
+    orgBtn.type = "button";
+    orgBtn.className = "session-action-btn";
+    orgBtn.title = "Set folder & tags";
+    orgBtn.textContent = "🏷";
+    orgBtn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const folderInput = window.prompt("Folder (leave blank to clear):", s.folder || "");
+      if (folderInput === null) return;
+      const tagsInput = window.prompt(
+        "Tags (comma-separated):",
+        (s.tags || []).join(", ")
+      );
+      if (tagsInput === null) return;
+      const parsedTags = tagsInput
+        .split(",")
+        .map((x) => x.trim())
+        .filter(Boolean);
+      try {
+        await updateSessionParams(s.id, {
+          folder: folderInput.trim() || null,
+          tags: parsedTags,
+        });
+        await refreshSessionList();
+      } catch (err) {
+        setStatus(err.message);
+      }
+    });
 
     const renameBtn = document.createElement("button");
     renameBtn.type = "button";
@@ -113,19 +193,41 @@ export function renderSessionList() {
       }
     });
 
-    actions.append(renameBtn, exportMdLink, deleteBtn);
+    actions.append(pinBtn, orgBtn, renameBtn, exportMdLink, deleteBtn);
     li.append(openBtn, actions);
     els.sessionList.appendChild(li);
   }
 }
 
-export function renderSessionMessages() {
+const TRANSCRIPT_PAGE_SIZE = 40;
+
+export function renderSessionMessages(startIndex = null) {
   els.chatLog.innerHTML = "";
   if (!state.messages.length) {
+    state.sessionRenderedStart = 0;
     renderEmptyState(els.chatLog);
     return;
   }
-  state.messages.forEach((msg, index) => {
+  const total = state.messages.length;
+  const effectiveStart =
+    startIndex !== null && startIndex !== undefined
+      ? Math.max(0, startIndex)
+      : Math.max(0, total - TRANSCRIPT_PAGE_SIZE);
+  state.sessionRenderedStart = effectiveStart;
+
+  if (effectiveStart > 0) {
+    const loadBtn = document.createElement("button");
+    loadBtn.type = "button";
+    loadBtn.className = "btn small-btn load-earlier-btn";
+    loadBtn.textContent = `Load earlier messages (${effectiveStart} remaining)`;
+    loadBtn.addEventListener("click", () => {
+      renderSessionMessages(Math.max(0, effectiveStart - TRANSCRIPT_PAGE_SIZE));
+    });
+    els.chatLog.appendChild(loadBtn);
+  }
+
+  for (let index = effectiveStart; index < total; index++) {
+    const msg = state.messages[index];
     if (msg.role === "user") {
       appendUserMessage(els.chatLog, msg.content, {
         id: msg.id,
@@ -141,7 +243,7 @@ export function renderSessionMessages() {
         els.workspaceInput.value.trim()
       );
     }
-  });
+  }
 }
 
 export async function loadSession(sessionId) {

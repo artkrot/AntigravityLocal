@@ -661,6 +661,11 @@ async function init() {
     searchTimer = setTimeout(() => refreshSessionList(state.sessionSearch), 180);
   });
 
+  els.sessionFolderFilter?.addEventListener("change", () => {
+    state.sessionFolderFilter = els.sessionFolderFilter.value;
+    refreshSessionList(state.sessionSearch);
+  });
+
   els.newChatBtn.addEventListener("click", () => {
     if (!state.isStreaming) startNewChat();
   });

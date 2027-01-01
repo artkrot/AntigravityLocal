@@ -466,11 +466,28 @@ export async function compactSession(sessionId) {
   return res.json();
 }
 
-export async function fetchSessions(query = "") {
-  const qs = query ? `?q=${encodeURIComponent(query)}` : "";
-  const res = await apiFetch(`/api/sessions${qs}`);
+export async function fetchSessions(query = "", filters = {}) {
+  const qs = new URLSearchParams();
+  if (query) qs.set("q", query);
+  if (filters.folder) qs.set("folder", filters.folder);
+  if (filters.tag) qs.set("tag", filters.tag);
+  if (filters.pinned_only) qs.set("pinned_only", "true");
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await apiFetch(`/api/sessions${suffix}`);
   if (!res.ok) {
     throw new Error(`Failed to load sessions (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchSessionMessagesPage(sessionId, { limit = 40, before = null } = {}) {
+  const qs = new URLSearchParams({ limit: String(limit) });
+  if (before !== null && before !== undefined) qs.set("before", String(before));
+  const res = await apiFetch(
+    `/api/sessions/${encodeURIComponent(sessionId)}/messages?${qs.toString()}`
+  );
+  if (!res.ok) {
+    throw new Error(`Failed to load session messages (${res.status})`);
   }
   return res.json();
 }

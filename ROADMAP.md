@@ -11,14 +11,9 @@ Each feature section below is scoped for its own dedicated implementation sessio
 6. **Commit & Merge** — Commit all changes on the feature branch, switch back to `master`, and merge the feature branch into `master`.
 7. **Delete Implemented Branch** — Delete the merged feature branch (`git branch -d feat/<feature-slug>`).
 
-Suggested order: 5, then the rest by preference.
+Suggested order: 6 → 11 by preference.
 
 ---
-
-## 5. SQLite Session Storage & Search
-- Migrate sessions from per-file JSON to SQLite with FTS5 (fast full-text search, atomic writes, migration path). If JSON stays, write atomically and add an index.
-- Paginate and lazy-load very long transcripts in the UI.
-- Session tags, folders, and pinning.
 
 ## 6. Testing Improvements
 - Frontend tests: Playwright smoke tests, plus unit tests for the XSS-sensitive markdown sanitizer.
