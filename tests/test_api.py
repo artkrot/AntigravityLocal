@@ -30,7 +30,11 @@ def test_settings_get_and_put_persistence(
 
     initial = client.get("/api/settings")
     assert initial.status_code == 200
-    assert initial.json()["local_only_lock"] is True
+    initial_json = initial.json()
+    assert initial_json["local_only_lock"] is True
+    assert initial_json["require_tool_approval"] is True
+    assert initial_json["has_gemini_api_key"] is False
+    assert "gemini_api_key" not in initial_json
 
     updated_payload = {
         "lmstudio_url": "http://127.0.0.1:1234/v1",
@@ -50,11 +54,15 @@ def test_settings_get_and_put_persistence(
     }
     put_resp = client.put("/api/settings", json=updated_payload)
     assert put_resp.status_code == 200
-    assert put_resp.json() == updated_payload
+    expected_public = {
+        k: v for k, v in updated_payload.items() if k != "gemini_api_key"
+    }
+    expected_public["has_gemini_api_key"] = False
+    assert put_resp.json() == expected_public
 
     get_again = client.get("/api/settings")
     assert get_again.status_code == 200
-    assert get_again.json() == updated_payload
+    assert get_again.json() == expected_public
 
 
 def test_models_endpoint(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

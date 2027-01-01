@@ -11,17 +11,9 @@ Each feature section below is scoped for its own dedicated implementation sessio
 6. **Commit & Merge** — Commit all changes on the feature branch, switch back to `master`, and merge the feature branch into `master`.
 7. **Delete Implemented Branch** — Delete the merged feature branch (`git branch -d feat/<feature-slug>`).
 
-Suggested order: 1 → 2 → 3 → 4 → 5, then the rest by preference.
+Suggested order: 2 → 3 → 4 → 5, then the rest by preference.
 
 ---
-
-## 1. Localhost Security Hardening (Priority)
-- Add `TrustedHostMiddleware` and an Origin/Host check (blocks DNS rebinding and cross-origin calls to `127.0.0.1`).
-- Add a per-launch bearer token for the API; refuse non-loopback `--host` unless explicitly opted in.
-- Store `gemini_api_key` and custom endpoint `api_key` values in the OS keyring (Windows Credential Manager), or at least mask them in API responses and restrict file permissions.
-- Never return secrets from the settings API.
-- Consider enabling Tool Approval by default (at least for shell and write tools).
-- Verify `build_portable_package.ps1` never bundles `.portable/` user data.
 
 ## 2. Code Quality, CI & Maintainability
 - Split `agent_manager.py` (~1,500 lines) into provider configs, orchestration, tool hooks, and streaming modules.

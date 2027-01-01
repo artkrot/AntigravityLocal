@@ -243,6 +243,8 @@ const els = {
   settingLmstudio: document.getElementById("setting-lmstudio-url"),
   settingOllama: document.getElementById("setting-ollama-url"),
   settingGeminiKey: document.getElementById("setting-gemini-key"),
+  settingClearGeminiWrap: document.getElementById("setting-clear-gemini-wrap"),
+  settingClearGeminiKey: document.getElementById("setting-clear-gemini-key"),
   settingHost: document.getElementById("setting-host"),
   settingPort: document.getElementById("setting-port"),
   settingLock: document.getElementById("setting-local-only-lock"),
@@ -1371,7 +1373,7 @@ function renderCustomEndpointsList() {
     row.className = "custom-ep-row";
     const info = document.createElement("span");
     info.className = "custom-ep-info";
-    info.textContent = `${ep.name} — ${ep.base_url}${ep.api_key ? " (key set)" : ""}`;
+    info.textContent = `${ep.name} — ${ep.base_url}${ep.has_api_key || ep.api_key ? " (Key saved)" : ""}`;
     const rmBtn = document.createElement("button");
     rmBtn.type = "button";
     rmBtn.className = "btn small-btn danger";
@@ -1390,7 +1392,14 @@ function openSettingsModal() {
   els.settingsError.textContent = "";
   els.settingLmstudio.value = state.settings.lmstudio_url;
   els.settingOllama.value = state.settings.ollama_url;
-  els.settingGeminiKey.value = state.settings.gemini_api_key || "";
+  els.settingGeminiKey.value = "";
+  els.settingGeminiKey.placeholder = state.settings.has_gemini_api_key
+    ? "Saved (enter new key to replace)"
+    : "AIza...";
+  if (els.settingClearGeminiWrap && els.settingClearGeminiKey) {
+    els.settingClearGeminiWrap.classList.toggle("hidden", !state.settings.has_gemini_api_key);
+    els.settingClearGeminiKey.checked = false;
+  }
   els.settingHost.value = state.settings.host;
   els.settingPort.value = state.settings.port;
   els.settingLock.checked = state.settings.local_only_lock;
@@ -1430,12 +1439,19 @@ async function saveSettingsModal() {
     lmstudio_url: els.settingLmstudio.value.trim(),
     ollama_url: els.settingOllama.value.trim(),
     gemini_api_key: els.settingGeminiKey.value.trim() || null,
+    clear_gemini_api_key: Boolean(els.settingClearGeminiKey?.checked),
     host: els.settingHost.value.trim() || "127.0.0.1",
     port: Number(els.settingPort.value) || 8765,
     local_only_lock: els.settingLock.checked,
     require_tool_approval: els.settingToolApproval.checked,
     use_lightweight_preset: els.settingLightweight.checked,
-    custom_endpoints: state.draftCustomEndpoints,
+    custom_endpoints: state.draftCustomEndpoints.map((ep) => ({
+      id: ep.id,
+      name: ep.name,
+      base_url: ep.base_url,
+      enabled: ep.enabled ?? true,
+      ...(ep.api_key ? { api_key: ep.api_key } : {}),
+    })),
     litert_backend: els.settingLitertBackend?.value || "gpu",
     litert_model_paths: litertPaths,
     comfyui_url: els.settingComfyuiUrl?.value.trim() || "http://127.0.0.1:8188",
