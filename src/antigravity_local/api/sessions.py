@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Literal
 
@@ -75,13 +76,13 @@ def _safe_filename_slug(title: str, fallback: str) -> str:
 
 
 @router.get("")
-async def api_list_sessions(q: str | None = Query(default=None)) -> dict:
+def api_list_sessions(q: str | None = Query(default=None)) -> dict:
     """List saved sessions sorted by most recently updated, optionally filtered."""
     return {"sessions": [s.model_dump() for s in list_sessions(q)]}
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=SessionRecord)
-async def api_create_session(payload: CreateSessionRequest) -> SessionRecord:
+def api_create_session(payload: CreateSessionRequest) -> SessionRecord:
     """Create and persist a new conversation session."""
     return create_session(
         title=payload.title,
@@ -93,7 +94,7 @@ async def api_create_session(payload: CreateSessionRequest) -> SessionRecord:
 
 
 @router.get("/{session_id}", response_model=SessionRecord)
-async def api_get_session(session_id: str) -> SessionRecord:
+def api_get_session(session_id: str) -> SessionRecord:
     """Load a full persisted conversation by ID."""
     safe_id = _validate_id_or_400(session_id)
     session = get_session(safe_id)
@@ -106,7 +107,7 @@ async def api_get_session(session_id: str) -> SessionRecord:
 
 
 @router.patch("/{session_id}", response_model=SessionRecord)
-async def api_rename_session(
+def api_rename_session(
     session_id: str,
     payload: UpdateSessionRequest,
 ) -> SessionRecord:
@@ -139,7 +140,7 @@ async def api_delete_session(session_id: str) -> dict:
     """Delete a saved session and close any active in-memory agent."""
     safe_id = _validate_id_or_400(session_id)
     await agent_manager.reset_session(safe_id)
-    deleted = delete_session(safe_id)
+    deleted = await asyncio.to_thread(delete_session, safe_id)
     if not deleted:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -156,7 +157,7 @@ async def api_truncate_session(
     """Truncate messages after *keep_count* (used before edit/regenerate)."""
     safe_id = _validate_id_or_400(session_id)
     await agent_manager.reset_session(safe_id)
-    updated = truncate_messages(safe_id, payload.keep_count)
+    updated = await asyncio.to_thread(truncate_messages, safe_id, payload.keep_count)
     if updated is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -170,7 +171,7 @@ async def api_truncate_session(
     status_code=status.HTTP_201_CREATED,
     response_model=SessionRecord,
 )
-async def api_branch_session(
+def api_branch_session(
     session_id: str,
     payload: BranchSessionRequest,
 ) -> SessionRecord:
@@ -197,7 +198,7 @@ async def api_branch_session(
 
 
 @router.get("/{session_id}/export")
-async def api_export_session(
+def api_export_session(
     session_id: str,
     format: Literal["md", "json"] = Query(default="md"),
 ) -> Response:

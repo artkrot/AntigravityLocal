@@ -5,7 +5,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 
 from antigravity_local import __version__
@@ -41,6 +41,14 @@ def create_app() -> FastAPI:
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
+
+    @app.middleware("http")
+    async def _no_cache_static_assets(request: Request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        if path in {"/", "/index.html", "/styles.css"} or path.startswith("/js/"):
+            response.headers.setdefault("Cache-Control", "no-cache")
+        return response
 
     # Mounted last so API/health routes win; html=True serves index.html at "/".
     if _STATIC_DIR.is_dir():

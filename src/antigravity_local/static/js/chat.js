@@ -423,11 +423,70 @@ export function createAssistantMessage(container, meta = {}) {
 
   let thoughtText = "";
   let answerText = "";
+  let dirtyThought = false;
+  let dirtyAnswer = false;
+  let renderTimer = null;
+  let renderRaf = null;
+  let lastRenderTime = 0;
+  const RENDER_INTERVAL_MS = 50;
+
   const toolCardMap = new Map();
   const toolRecords = [];
   const toolTimers = new Map();
   const renderedMediaKeys = new Set();
   const workspace = meta.workspace || "";
+
+  function scrollToBottomIfNear() {
+    const distanceFromBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    if (distanceFromBottom <= 160 || !answerText) {
+      container.scrollTop = container.scrollHeight;
+    }
+  }
+
+  function flushRender() {
+    if (renderTimer !== null) {
+      clearTimeout(renderTimer);
+      renderTimer = null;
+    }
+    if (renderRaf !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(renderRaf);
+      renderRaf = null;
+    }
+    if (dirtyThought) {
+      thoughtsContent.textContent = thoughtText;
+      dirtyThought = false;
+    }
+    if (dirtyAnswer) {
+      bodyEl.innerHTML = renderMarkdown(answerText);
+      dirtyAnswer = false;
+    }
+    lastRenderTime =
+      typeof performance !== "undefined" ? performance.now() : Date.now();
+    scrollToBottomIfNear();
+  }
+
+  function scheduleRender() {
+    if (renderTimer !== null || renderRaf !== null) return;
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const elapsed = now - lastRenderTime;
+    const runFrame = () => {
+      renderTimer = null;
+      if (typeof requestAnimationFrame === "function") {
+        renderRaf = requestAnimationFrame(() => {
+          renderRaf = null;
+          flushRender();
+        });
+      } else {
+        flushRender();
+      }
+    };
+    if (elapsed >= RENDER_INTERVAL_MS) {
+      runFrame();
+    } else {
+      renderTimer = setTimeout(runFrame, RENDER_INTERVAL_MS - elapsed);
+    }
+  }
 
   function formatElapsedSeconds(ms) {
     const sec = Math.max(0, Math.floor(ms / 1000));
@@ -630,8 +689,8 @@ export function createAssistantMessage(container, meta = {}) {
     appendThought(chunk) {
       thoughtText += chunk;
       thoughtsBox.classList.remove("hidden");
-      thoughtsContent.textContent = thoughtText;
-      container.scrollTop = container.scrollHeight;
+      dirtyThought = true;
+      scheduleRender();
     },
     addToolStart(data) {
       const entry = ensureToolEntry({
@@ -643,6 +702,7 @@ export function createAssistantMessage(container, meta = {}) {
       }
     },
     requestToolApproval(data, onDecision) {
+      flushRender();
       const entry = ensureToolEntry({ ...data, approval_required: true, status: "approval" });
       entry.el.open = true;
       const pill = entry.el.querySelector(".tool-status-pill");
@@ -720,14 +780,16 @@ export function createAssistantMessage(container, meta = {}) {
     },
     appendToken(chunk) {
       answerText += chunk;
-      bodyEl.innerHTML = renderMarkdown(answerText);
-      container.scrollTop = container.scrollHeight;
+      dirtyAnswer = true;
+      scheduleRender();
     },
     setError(message) {
+      flushRender();
       stopAllToolTimers();
       bodyEl.innerHTML = `<p class="error-text">${escapeHtml(message)}</p>`;
     },
     finalize(fallbackNote) {
+      flushRender();
       stopAllToolTimers();
       if (!answerText && fallbackNote) {
         bodyEl.innerHTML = `<p class="muted">${escapeHtml(fallbackNote)}</p>`;
@@ -780,6 +842,7 @@ export function createAssistantMessage(container, meta = {}) {
       container.scrollTop = container.scrollHeight;
     },
     requestPlanApproval(data, onDecision) {
+      flushRender();
       orchGateSlot.classList.remove("hidden");
       const gate = document.createElement("div");
       gate.className = "plan-approval-card";
@@ -845,6 +908,7 @@ export function createAssistantMessage(container, meta = {}) {
       gate.appendChild(badge);
     },
     requestRoleRecovery(data, models = [], onDecision) {
+      flushRender();
       orchGateSlot.classList.remove("hidden");
       const rec = document.createElement("div");
       rec.className = "recovery-card";

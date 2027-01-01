@@ -255,7 +255,9 @@ def test_comfyui_status_and_start_endpoints(
 def test_static_multimedia_comfyui_ui_assets_present() -> None:
     client = TestClient(create_app())
 
-    html = client.get("/").text
+    html_resp = client.get("/")
+    assert html_resp.headers.get("cache-control") == "no-cache"
+    html = html_resp.text
     assert "cap-search" in html
     assert "cap-bundles-bar" in html
     assert "comfyui-banner" in html
@@ -267,6 +269,7 @@ def test_static_multimedia_comfyui_ui_assets_present() -> None:
     assert ".msg-media-gallery" in css
     assert ".media-preview-card" in css
     assert ".cap-bundle-pill" in css
+    assert ".cap-item-checked" in css
 
     api_js = client.get("/js/api.js").text
     assert "fetchCapabilityBundles" in api_js
@@ -278,7 +281,13 @@ def test_static_multimedia_comfyui_ui_assets_present() -> None:
     assert "buildLocalMediaUrl" in chat_js
     assert "msg-media-gallery" in chat_js
 
-    app_js = client.get("/js/app.js").text
+    app_js_resp = client.get("/js/app.js")
+    assert app_js_resp.headers.get("cache-control") == "no-cache"
+    app_js = app_js_resp.text
     assert "applyCapabilityBundle" in app_js
     assert "syncComfyUiStatus" in app_js
     assert "onHeartbeat" in app_js
+    assert "filterAndSortCapabilities" in app_js
+    assert "compareAlpha" in app_js
+    assert "cap-item-checked" in app_js
+    assert 'addEventListener("search"' in app_js
