@@ -725,54 +725,6 @@ export async function handleRevertFile(relPath) {
   }
 }
 
-export function renderCheckpoints() {
-  if (!els.checkpointsList) return;
-  els.checkpointsList.innerHTML = "";
-  const items = state.checkpoints || [];
-  if (!items.length) {
-    els.checkpointsList.innerHTML = `<p class="muted small">No edit checkpoints in this session.</p>`;
-    return;
-  }
-  for (const cp of items.slice(0, 12)) {
-    const row = document.createElement("div");
-    row.className = "checkpoint-row";
-    const info = document.createElement("span");
-    info.className = "checkpoint-path";
-    info.title = `${cp.path} (${cp.tool_name})`;
-    info.textContent = `${cp.path}${cp.restored ? " [Restored]" : ""}`;
-
-    const undoBtn = document.createElement("button");
-    undoBtn.type = "button";
-    undoBtn.className = "btn small-btn";
-    undoBtn.textContent = "Undo";
-    undoBtn.disabled = Boolean(cp.restored);
-    undoBtn.addEventListener("click", async () => {
-      undoBtn.disabled = true;
-      try {
-        await restoreCheckpoint(state.sessionId, cp.id);
-        setStatus(`Restored ${cp.path}`);
-        await Promise.all([refreshCheckpoints(), refreshGitChanges()]);
-      } catch (err) {
-        setStatus(err.message);
-        undoBtn.disabled = false;
-      }
-    });
-    row.append(info, undoBtn);
-    els.checkpointsList.appendChild(row);
-  }
-}
-
-export async function refreshCheckpoints() {
-  if (!state.sessionId) return;
-  try {
-    const data = await fetchCheckpoints(state.sessionId);
-    state.checkpoints = data.checkpoints || [];
-    renderCheckpoints();
-  } catch {
-    // Non-fatal
-  }
-}
-
 export async function refreshWorkspaceMemory() {
   const ws = els.workspaceInput.value.trim();
   if (!els.workspaceMemoryStatus) return;

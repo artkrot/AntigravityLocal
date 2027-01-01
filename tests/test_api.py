@@ -143,3 +143,42 @@ def test_static_web_ui_served() -> None:
 
     app_js_resp = client.get("/js/app.js")
     assert app_js_resp.status_code == 200
+
+
+def test_static_js_es_modules_have_no_duplicate_exports_or_broken_imports() -> None:
+    import re
+    from collections import Counter
+
+    js_dir = Path("src/antigravity_local/static/js")
+    exports_by_file: dict[str, set[str]] = {}
+    for f in sorted(js_dir.glob("*.js")):
+        text = f.read_text(encoding="utf-8")
+        top_decls = re.findall(
+            r"^(?:export\s+)?(?:async\s+)?(?:function|const|let|var)\s+(\w+)",
+            text,
+            re.M,
+        )
+        dups = {k: v for k, v in Counter(top_decls).items() if v > 1}
+        assert not dups, f"Duplicate top-level declarations in {f.name}: {dups}"
+        exports_by_file[f.name] = set(
+            re.findall(
+                r"^export\s+(?:async\s+)?(?:function|const|let|var)\s+(\w+)",
+                text,
+                re.M,
+            )
+        )
+
+    for f in sorted(js_dir.glob("*.js")):
+        text = f.read_text(encoding="utf-8")
+        for m in re.finditer(
+            r"import\s*\{([^}]+)\}\s*from\s*['\"]\./([^'\"]+)['\"]",
+            text,
+        ):
+            target = m.group(2)
+            assert target in exports_by_file, f"{f.name} imports missing module {target}"
+            for raw_sym in m.group(1).split(","):
+                sym = raw_sym.strip().split(" as ")[0].strip()
+                if sym:
+                    assert sym in exports_by_file[target], (
+                        f"{f.name} imports '{sym}' which is not exported by {target}"
+                    )
