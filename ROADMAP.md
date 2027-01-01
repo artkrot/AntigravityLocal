@@ -1,6 +1,15 @@
 # Antigravity Local — Feature Roadmap
 
-> **Workflow Rule:** Each feature section below is scoped for its own dedicated implementation session. **As soon as implementation starts on a feature, remove it from this file.** When it is finished, record it in [`ROADMAP_IMPLEMENTED.md`](./ROADMAP_IMPLEMENTED.md).
+## Feature Development Workflow
+Each feature section below is scoped for its own dedicated implementation session. Follow these steps for every feature:
+
+1. **Create Branch** — Ensure `master` is clean and up to date, then create a feature branch (`git checkout -b feat/<feature-slug>`).
+2. **Implement Feature** — Build the scoped feature cleanly, keeping changes focused on the roadmap item.
+3. **Code Review** — Review the full diff (`git diff master...HEAD`) for bugs, security/edge cases, code quality, and adherence to project conventions; address any findings.
+4. **Test** — Run the test suite (`uv run pytest -v`) and any relevant manual/smoke checks; verify all tests pass with no regressions.
+5. **Update Roadmaps** — Remove the completed feature section from `ROADMAP.md` and record it in [`ROADMAP_IMPLEMENTED.md`](./ROADMAP_IMPLEMENTED.md).
+6. **Commit & Merge** — Commit all changes on the feature branch, switch back to `master`, and merge the feature branch into `master`.
+7. **Delete Implemented Branch** — Delete the merged feature branch (`git branch -d feat/<feature-slug>`).
 
 Suggested order: 1 → 2 → 3 → 4 → 5, then the rest by preference.
 
