@@ -313,6 +313,15 @@ html, body {
   background: rgba(255, 255, 255, 0.05);
 }
 
+.cap-item-checked {
+  background: rgba(59, 130, 246, 0.14);
+  font-weight: 500;
+}
+
+.cap-item-checked:hover {
+  background: rgba(59, 130, 246, 0.22);
+}
+
 .cap-item span {
   overflow: hidden;
   text-overflow: ellipsis;

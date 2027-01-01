@@ -318,6 +318,13 @@ function updatePrivacyBadge(mode) {
   }
 }
 
+function compareAlpha(a, b) {
+  return String(a || "").localeCompare(String(b || ""), undefined, {
+    sensitivity: "base",
+    numeric: true,
+  });
+}
+
 function renderModelSelect() {
   const prevValue = els.modelSelect.value;
   els.modelSelect.innerHTML = "";
@@ -344,11 +351,20 @@ function renderModelSelect() {
     agy: "Google (agy CLI)",
   };
 
-  for (const [provider, items] of groups.entries()) {
+  const sortedGroups = Array.from(groups.entries()).sort(([provA, itemsA], [provB, itemsB]) => {
+    const labelA = labels[provA] || itemsA[0]?.provider_label || provA;
+    const labelB = labels[provB] || itemsB[0]?.provider_label || provB;
+    return compareAlpha(labelA, labelB);
+  });
+
+  for (const [provider, items] of sortedGroups) {
     const groupEl = document.createElement("optgroup");
     const customLabel = items[0]?.provider_label;
     groupEl.label = labels[provider] || customLabel || provider;
-    for (const m of items) {
+    const sortedItems = [...items].sort((a, b) =>
+      compareAlpha(a.display_name || a.id, b.display_name || b.id)
+    );
+    for (const m of sortedItems) {
       const opt = document.createElement("option");
       opt.value = modelKey(m);
       opt.textContent = m.display_name;
@@ -1119,10 +1135,14 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
   const streamStartMs = performance.now();
   let firstTokenMs = null;
   let approxChars = 0;
+  let lastHudUpdateMs = 0;
 
   function updateLiveHud() {
     if (!els.hudTps) return;
-    const elapsedSec = Math.max((performance.now() - (firstTokenMs || streamStartMs)) / 1000, 0.05);
+    const now = performance.now();
+    if (now - lastHudUpdateMs < 150) return;
+    lastHudUpdateMs = now;
+    const elapsedSec = Math.max((now - (firstTokenMs || streamStartMs)) / 1000, 0.05);
     const estTokens = Math.max(1, Math.round(approxChars / 4));
     els.hudTps.textContent = `${(estTokens / elapsedSec).toFixed(1)} tok/s`;
     if (firstTokenMs !== null) {
@@ -1194,7 +1214,6 @@ async function sendPrompt(text, { saveUserMessage = true, modelOverride = null }
           assistant.completeToolCall(data);
           activeStatusBase = "Streaming response…";
           updateElapsedStatus();
-          refreshGitChanges();
         },
         onPlanApprovalRequired: (data) => {
           setStatus(`Review plan before ${data.next_role || "executor"}…`);
@@ -1600,7 +1619,10 @@ function applyCapabilityBundle(bundle) {
 function renderCapabilityBundles() {
   if (!els.capBundlesBar) return;
   els.capBundlesBar.innerHTML = "";
-  for (const b of state.capabilityBundles) {
+  const sortedBundles = [...state.capabilityBundles].sort((a, b) =>
+    compareAlpha(a.name, b.name)
+  );
+  for (const b of sortedBundles) {
     const wrap = document.createElement("span");
     wrap.className = "cap-bundle-pill-wrap";
 
@@ -1644,16 +1666,52 @@ async function refreshCapabilityBundles() {
   }
 }
 
+function filterAndSortCapabilities(
+  items,
+  { query, getName, getFallbackText, isChecked }
+) {
+  const tokens = String(query || "")
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  let matched = items;
+  if (tokens.length > 0) {
+    const byName = items.filter((item) => {
+      const name = String(getName(item) || "").toLowerCase();
+      const normalized = name.replace(/[-_]+/g, " ");
+      return tokens.every(
+        (tok) => name.includes(tok) || normalized.includes(tok)
+      );
+    });
+    if (byName.length > 0) {
+      matched = byName;
+    } else {
+      matched = items.filter((item) => {
+        const haystack = `${getName(item) || ""} ${getFallbackText(item) || ""}`.toLowerCase();
+        return tokens.every((tok) => haystack.includes(tok));
+      });
+    }
+  }
+
+  return [...matched].sort((a, b) => {
+    const checkedDiff = Number(Boolean(isChecked(b))) - Number(Boolean(isChecked(a)));
+    if (checkedDiff !== 0) return checkedDiff;
+    return compareAlpha(getName(a), getName(b));
+  });
+}
+
 function renderCapabilities() {
-  const needle = (state.capabilitySearch || "").trim().toLowerCase();
+  const liveQuery = els.capSearch ? els.capSearch.value : state.capabilitySearch;
+  state.capabilitySearch = liveQuery;
 
   els.skillsList.innerHTML = "";
-  const filteredSkills = state.skills.filter((s) => {
-    if (!needle) return true;
-    return (
-      String(s.name || "").toLowerCase().includes(needle) ||
-      String(s.description || "").toLowerCase().includes(needle)
-    );
+  const filteredSkills = filterAndSortCapabilities(state.skills, {
+    query: liveQuery,
+    getName: (s) => s.name,
+    getFallbackText: (s) => `${s.description || ""} ${s.path || ""}`,
+    isChecked: (s) => state.enabledSkills.has(s.path),
   });
   if (!state.skills.length) {
     els.skillsList.innerHTML = `<span class="muted small">No skills found</span>`;
@@ -1661,15 +1719,17 @@ function renderCapabilities() {
     els.skillsList.innerHTML = `<span class="muted small">No matching skills</span>`;
   } else {
     for (const s of filteredSkills) {
+      const checked = state.enabledSkills.has(s.path);
       const label = document.createElement("label");
-      label.className = "cap-item";
+      label.className = checked ? "cap-item cap-item-checked" : "cap-item";
       label.title = s.description || s.path;
       const cb = document.createElement("input");
       cb.type = "checkbox";
-      cb.checked = state.enabledSkills.has(s.path);
+      cb.checked = checked;
       cb.addEventListener("change", () => {
         if (cb.checked) state.enabledSkills.add(s.path);
         else state.enabledSkills.delete(s.path);
+        renderCapabilities();
       });
       const span = document.createElement("span");
       span.textContent = s.name;
@@ -1679,12 +1739,11 @@ function renderCapabilities() {
   }
 
   els.mcpList.innerHTML = "";
-  const filteredMcp = state.mcpServers.filter((m) => {
-    if (!needle) return true;
-    return (
-      String(m.name || "").toLowerCase().includes(needle) ||
-      String(m.detail || "").toLowerCase().includes(needle)
-    );
+  const filteredMcp = filterAndSortCapabilities(state.mcpServers, {
+    query: liveQuery,
+    getName: (m) => m.name,
+    getFallbackText: (m) => m.detail || "",
+    isChecked: (m) => state.enabledMcpServers.has(m.name),
   });
   if (!state.mcpServers.length) {
     els.mcpList.innerHTML = `<span class="muted small">No MCP servers configured</span>`;
@@ -1692,15 +1751,17 @@ function renderCapabilities() {
     els.mcpList.innerHTML = `<span class="muted small">No matching MCP servers</span>`;
   } else {
     for (const m of filteredMcp) {
+      const checked = state.enabledMcpServers.has(m.name);
       const label = document.createElement("label");
-      label.className = "cap-item";
+      label.className = checked ? "cap-item cap-item-checked" : "cap-item";
       label.title = `${m.transport}: ${m.detail}`;
       const cb = document.createElement("input");
       cb.type = "checkbox";
-      cb.checked = state.enabledMcpServers.has(m.name);
+      cb.checked = checked;
       cb.addEventListener("change", () => {
         if (cb.checked) state.enabledMcpServers.add(m.name);
         else state.enabledMcpServers.delete(m.name);
+        renderCapabilities();
         syncComfyUiStatus();
       });
       const span = document.createElement("span");
@@ -2529,10 +2590,13 @@ async function init() {
   els.startLmstudioBtn.addEventListener("click", handleStartLmStudio);
   els.dismissLmstudioBtn.addEventListener("click", () => els.lmstudioBanner.classList.add("hidden"));
 
-  els.capSearch?.addEventListener("input", () => {
-    state.capabilitySearch = els.capSearch.value;
+  const handleCapSearch = () => {
+    state.capabilitySearch = els.capSearch ? els.capSearch.value : "";
     renderCapabilities();
-  });
+  };
+  els.capSearch?.addEventListener("input", handleCapSearch);
+  els.capSearch?.addEventListener("search", handleCapSearch);
+  els.capSearch?.addEventListener("keyup", handleCapSearch);
   els.clearCapsBtn?.addEventListener("click", () => {
     state.enabledSkills.clear();
     state.enabledMcpServers.clear();
@@ -2649,11 +2713,17 @@ async function init() {
     refreshRecentWorkspaces(),
     refreshCapabilities(),
     refreshCapabilityBundles(),
-    checkLmStudioOnStartup(),
     refreshSessionList(),
     refreshOrchestrationPresets(),
     refreshPromptTemplates(),
   ]);
+
+  const lmsProvider = state.providers.find((p) => p.provider === "lmstudio");
+  if (lmsProvider?.online) {
+    els.lmstudioBanner?.classList.add("hidden");
+  } else {
+    await checkLmStudioOnStartup();
+  }
 
   const savedTheme = localStorage.getItem("antigravity_theme") || "dark";
   applyTheme(savedTheme);
@@ -2787,14 +2857,16 @@ function openQuickModelSwitcher() {
 function renderQuickModelList(query) {
   if (!els.quickModelList) return;
   const needle = (query || "").trim().toLowerCase();
-  state.quickModels = state.models.filter((m) => {
-    if (!needle) return true;
-    return (
-      (m.display_name || "").toLowerCase().includes(needle) ||
-      (m.id || "").toLowerCase().includes(needle) ||
-      (m.provider || "").toLowerCase().includes(needle)
-    );
-  });
+  state.quickModels = state.models
+    .filter((m) => {
+      if (!needle) return true;
+      return (
+        (m.display_name || "").toLowerCase().includes(needle) ||
+        (m.id || "").toLowerCase().includes(needle) ||
+        (m.provider || "").toLowerCase().includes(needle)
+      );
+    })
+    .sort((a, b) => compareAlpha(a.display_name || a.id, b.display_name || b.id));
   els.quickModelList.innerHTML = "";
   if (!state.quickModels.length) {
     els.quickModelList.innerHTML = `<p class="muted small">No matching models.</p>`;

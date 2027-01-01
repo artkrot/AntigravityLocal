@@ -129,6 +129,13 @@ async def _probe_ollama(
         resp.raise_for_status()
         models = _parse_openai_models(resp.json(), "ollama", base_url)
         return models, ProviderStatus(provider="ollama", online=True, base_url=base_url)
+    except (httpx.ConnectError, httpx.TimeoutException) as conn_exc:
+        return [], ProviderStatus(
+            provider="ollama",
+            online=False,
+            base_url=base_url,
+            error=str(conn_exc),
+        )
     except Exception as first_exc:
         # Fallback to Ollama's native /api/tags endpoint
         root_url = _ollama_root_url(base_url)

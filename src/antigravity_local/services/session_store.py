@@ -108,6 +108,28 @@ def _session_path(session_id: str) -> Path:
     return get_sessions_dir() / f"{safe_id}.json"
 
 
+# Cache keyed by resolved session file Path -> (st_mtime_ns, st_size, summary, search_blob)
+_SESSION_SUMMARY_CACHE: dict[Path, tuple[int, int, SessionSummary, str]] = {}
+
+
+def _build_search_blob(session: SessionRecord) -> str:
+    return (session.title + "\n" + "\n".join(m.content for m in session.messages)).lower()
+
+
+def _update_summary_cache(path: Path, session: SessionRecord) -> None:
+    try:
+        st = path.stat()
+    except OSError:
+        _SESSION_SUMMARY_CACHE.pop(path, None)
+        return
+    _SESSION_SUMMARY_CACHE[path] = (
+        st.st_mtime_ns,
+        st.st_size,
+        _to_summary(session),
+        _build_search_blob(session),
+    )
+
+
 def save_session(session: SessionRecord) -> SessionRecord:
     """Persist *session* atomically to disk and return it."""
     path = _session_path(session.id)
@@ -120,6 +142,7 @@ def save_session(session: SessionRecord) -> SessionRecord:
     finally:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
+    _update_summary_cache(path, session)
     return session
 
 
@@ -219,20 +242,41 @@ def list_sessions(query: str | None = None) -> list[SessionSummary]:
     needle = (query or "").strip().lower()
     summaries: list[SessionSummary] = []
 
-    for path in sessions_dir.glob("*.json"):
+    current_paths = list(sessions_dir.glob("*.json"))
+    current_set = set(current_paths)
+    for cached_path in list(_SESSION_SUMMARY_CACHE.keys()):
+        if cached_path.parent == sessions_dir and cached_path not in current_set:
+            _SESSION_SUMMARY_CACHE.pop(cached_path, None)
+
+    for path in current_paths:
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            session = SessionRecord.model_validate(data)
-        except (OSError, ValueError, TypeError):
+            st = path.stat()
+        except OSError:
+            _SESSION_SUMMARY_CACHE.pop(path, None)
             continue
 
-        if needle:
-            title_match = needle in session.title.lower()
-            body_match = any(needle in msg.content.lower() for msg in session.messages)
-            if not (title_match or body_match):
+        cached = _SESSION_SUMMARY_CACHE.get(path)
+        if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            summary, search_blob = cached[2], cached[3]
+        else:
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                session = SessionRecord.model_validate(data)
+            except (OSError, ValueError, TypeError):
                 continue
+            summary = _to_summary(session)
+            search_blob = _build_search_blob(session)
+            _SESSION_SUMMARY_CACHE[path] = (
+                st.st_mtime_ns,
+                st.st_size,
+                summary,
+                search_blob,
+            )
 
-        summaries.append(_to_summary(session))
+        if needle and needle not in search_blob:
+            continue
+
+        summaries.append(summary)
 
     summaries.sort(key=lambda s: s.updated_at, reverse=True)
     return summaries
@@ -291,6 +335,7 @@ def update_session_params(
 def delete_session(session_id: str) -> bool:
     """Delete a persisted session file. Returns True if it existed."""
     path = _session_path(session_id)
+    _SESSION_SUMMARY_CACHE.pop(path, None)
     if not path.is_file():
         return False
     path.unlink()

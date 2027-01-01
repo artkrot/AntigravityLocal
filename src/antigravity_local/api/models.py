@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import time
+
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 
-from antigravity_local.config import load_settings
+from antigravity_local.config import get_config_dir, load_settings
 from antigravity_local.services.comfyui_control import (
     get_comfyui_status,
     start_comfyui_server,
@@ -43,26 +45,53 @@ class OllamaPullRequest(BaseModel):
     model: str = Field(min_length=1)
 
 
-async def _get_models_payload() -> dict:
+_MODELS_CACHE_TTL_SECONDS = 20.0
+_models_cache: tuple[tuple[str, str, int], float, dict] | None = None
+
+
+def invalidate_models_cache() -> None:
+    """Clear the cached `/api/models` discovery payload."""
+    global _models_cache
+    _models_cache = None
+
+
+async def _get_models_payload(*, force_refresh: bool = False) -> dict:
+    global _models_cache
     settings = load_settings()
+    cache_key = (
+        str(get_config_dir()),
+        settings.model_dump_json(),
+        id(discover_models),
+    )
+    now = time.monotonic()
+    if (
+        not force_refresh
+        and _models_cache is not None
+        and _models_cache[0] == cache_key
+        and (now - _models_cache[1]) < _MODELS_CACHE_TTL_SECONDS
+    ):
+        return _models_cache[2]
+
     models, providers = await discover_models(settings)
-    return {
+    payload = {
         "models": [m.model_dump() for m in models],
         "providers": [p.model_dump() for p in providers],
         "local_only_lock": settings.local_only_lock,
     }
+    _models_cache = (cache_key, time.monotonic(), payload)
+    return payload
 
 
 @router.get("")
 async def list_models() -> dict:
     """Return discovered models and provider statuses."""
-    return await _get_models_payload()
+    return await _get_models_payload(force_refresh=False)
 
 
 @router.post("/refresh")
 async def refresh_models() -> dict:
     """Re-probe configured providers and return updated models."""
-    return await _get_models_payload()
+    return await _get_models_payload(force_refresh=True)
 
 
 @router.get("/lmstudio/status")
@@ -74,7 +103,9 @@ async def lmstudio_status() -> dict:
 @router.post("/lmstudio/start")
 async def lmstudio_start() -> dict:
     """Attempt to start the local LM Studio server."""
-    return await start_lmstudio_server(load_settings())
+    res = await start_lmstudio_server(load_settings())
+    invalidate_models_cache()
+    return res
 
 
 @router.get("/lmstudio/models")
@@ -87,7 +118,9 @@ async def lmstudio_models() -> dict:
 async def lmstudio_load(payload: LmsModelRequest) -> dict:
     """Load an LM Studio model into memory via `lms load`."""
     try:
-        return await load_lms_model(payload.model_id, load_settings())
+        res = await load_lms_model(payload.model_id, load_settings())
+        invalidate_models_cache()
+        return res
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -98,7 +131,9 @@ async def lmstudio_load(payload: LmsModelRequest) -> dict:
 @router.post("/lmstudio/unload")
 async def lmstudio_unload(payload: LmsUnloadRequest) -> dict:
     """Unload an LM Studio model (or all models) via `lms unload`."""
-    return await unload_lms_model(payload.model_id, load_settings())
+    res = await unload_lms_model(payload.model_id, load_settings())
+    invalidate_models_cache()
+    return res
 
 
 @router.get("/ollama/status")
@@ -110,7 +145,9 @@ async def ollama_status() -> dict:
 @router.post("/ollama/start")
 async def ollama_start() -> dict:
     """Attempt to start the local Ollama server."""
-    return await start_ollama_server(load_settings())
+    res = await start_ollama_server(load_settings())
+    invalidate_models_cache()
+    return res
 
 
 @router.get("/comfyui/status")
@@ -129,7 +166,9 @@ async def comfyui_start() -> dict:
 async def ollama_pull(payload: OllamaPullRequest) -> dict:
     """Pull an Ollama model from the registry (blocked while Local-Only Lock is on)."""
     try:
-        return await pull_ollama_model(payload.model, load_settings())
+        res = await pull_ollama_model(payload.model, load_settings())
+        invalidate_models_cache()
+        return res
     except PermissionError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
