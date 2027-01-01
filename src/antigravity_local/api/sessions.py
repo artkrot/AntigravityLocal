@@ -12,7 +12,9 @@ from pydantic import BaseModel, Field
 
 from antigravity_local.services.agent_manager import agent_manager
 from antigravity_local.services.checkpoints import clear_session_checkpoints
+from antigravity_local.services.context_memory import compact_conversation_history
 from antigravity_local.services.session_store import (
+    ChatMessage,
     SessionRecord,
     branch_session,
     create_session,
@@ -20,6 +22,7 @@ from antigravity_local.services.session_store import (
     export_session_markdown,
     get_session,
     list_sessions,
+    save_session,
     truncate_messages,
     update_session_params,
     validate_session_id,
@@ -197,6 +200,35 @@ def api_branch_session(
             detail=f"Session '{safe_id}' not found.",
         )
     return branched
+
+
+@router.post("/{session_id}/compact")
+async def api_compact_session(session_id: str) -> dict:
+    """Compact older conversation turns in *session_id* into a summary message."""
+    safe_id = _validate_id_or_400(session_id)
+    session = get_session(safe_id)
+    if session is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session '{safe_id}' not found.",
+        )
+
+    raw_history = [{"role": m.role, "content": m.content} for m in session.messages]
+    compacted, meta = compact_conversation_history(
+        raw_history,
+        model=session.model or "local",
+        keep_recent=4,
+        force=True,
+    )
+    if meta is None:
+        return {"compacted": False, "session": session.model_dump()}
+
+    await agent_manager.reset_session(safe_id)
+    kept_tail = session.messages[-4:]
+    summary_msg = ChatMessage(role="assistant", content=compacted[0]["content"])
+    session.messages = [summary_msg, *kept_tail]
+    saved = await asyncio.to_thread(save_session, session)
+    return {**meta, "session": saved.model_dump()}
 
 
 @router.get("/{session_id}/export")

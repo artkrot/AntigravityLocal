@@ -25,6 +25,10 @@ from antigravity_local.services.agent_manager import (
     get_missing_orchestration_roles,
     prepare_attachments,
 )
+from antigravity_local.services.context_memory import (
+    compact_conversation_history,
+    load_workspace_memory,
+)
 from antigravity_local.services.discovery import discover_models
 from antigravity_local.services.mcp_loader import build_sdk_mcp_servers
 from antigravity_local.services.orchestration_presets import (
@@ -46,6 +50,7 @@ from antigravity_local.services.session_store import (
     get_session,
     validate_session_id,
 )
+from antigravity_local.services.workspace_rag import query_workspace_rag
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
@@ -68,6 +73,9 @@ class ChatStreamRequest(BaseModel):
     system_prompt: str | None = Field(default=None)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     max_tokens: int | None = Field(default=None, ge=1, le=1_000_000)
+    use_workspace_rag: bool = Field(default=False)
+    rag_top_k: int = Field(default=4, ge=1, le=10)
+    rag_provider: str = Field(default="lmstudio")
 
 
 class ChatStopRequest(BaseModel):
@@ -310,6 +318,36 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
 
     settings = load_settings()
 
+    if payload.use_workspace_rag and payload.workspace:
+        try:
+            rag_res = await query_workspace_rag(
+                payload.workspace,
+                payload.message.strip() or augmented_message,
+                settings,
+                top_k=payload.rag_top_k,
+                provider=payload.rag_provider,
+            )
+        except PermissionError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=str(exc),
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+        if rag_res.get("results"):
+            rag_blocks = [
+                f"### {r['path']} (lines {r['start_line']}-{r['end_line']})\n```\n{r['text']}\n```"
+                for r in rag_res["results"]
+            ]
+            augmented_message = (
+                "Retrieved workspace RAG context:\n\n"
+                + "\n\n".join(rag_blocks)
+                + f"\n\n{augmented_message}"
+            )
+
     if payload.orchestration and payload.orchestration.enabled:
         missing = get_missing_orchestration_roles(payload.orchestration)
         if missing:
@@ -441,6 +479,19 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
         if payload.system_prompt is not None
         else (existing_session.system_prompt if existing_session else None)
     )
+    workspace_mem = load_workspace_memory(payload.workspace)
+    if workspace_mem["combined_text"]:
+        mem_block = workspace_mem["combined_text"]
+        effective_system_prompt = (
+            f"{mem_block}\n\n{effective_system_prompt}"
+            if effective_system_prompt and effective_system_prompt.strip()
+            else mem_block
+        )
+
+    prior_history, compaction_meta = compact_conversation_history(
+        prior_history,
+        model=target_model,
+    )
     effective_temperature = (
         payload.temperature
         if payload.temperature is not None
@@ -459,6 +510,8 @@ async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse | JSONRes
         tool_calls_by_id: dict[str, ToolCallRecord] = {}
         tool_call_order: list[str] = []
         last_telemetry: dict[str, Any] | None = None
+        if compaction_meta is not None:
+            yield _format_sse("context_compacted", compaction_meta)
         async for item in _iter_with_heartbeat(
             agent_manager.stream_chat(
                 session_id=payload.session_id,

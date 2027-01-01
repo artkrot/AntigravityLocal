@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added `--allow-non-loopback` CLI guard refusing non-loopback `--host` bindings without explicit opt-in (`__main__.py`).
   - Added OS keyring / Windows Credential Manager / restricted `secrets.json` storage (`services/secret_store.py`) and sanitized settings API responses (`api/settings.py`).
   - Enabled `require_tool_approval` by default and added post-staging secret/user-data checks to `scripts/build_portable_package.ps1`.
+- **Context Compaction & Project Memory:**
+  - Added automatic context-window compaction (`services/context_memory.py`, `context_compacted` SSE event) and manual `POST /api/sessions/{id}/compact` endpoint + UI button.
+  - Added automatic per-workspace project memory loading (`AGENTS.md`, `CLAUDE.md`, `.antigravity/rules/*.md`).
+  - Added local workspace RAG (`services/workspace_rag.py`, `/api/workspace/rag/index`, `/api/workspace/rag/query`) using LM Studio / Ollama `/embeddings` with Local-Only Lock enforcement and lexical fallback.
 - **Checkpoints, Undo & Diff Review:**
   - Added pre-edit file snapshot checkpoints with one-click Undo rollback and diff inspection (`services/checkpoints.py`, `/api/workspace/checkpoints/*`, sidebar Checkpoints panel).
   - Added per-hunk unified diff review and selective hunk application (`services/diff_review.py`, `/api/workspace/diff-review/*`, interactive hunk checkboxes in tool approval cards).

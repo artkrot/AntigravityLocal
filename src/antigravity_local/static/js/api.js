@@ -429,6 +429,43 @@ export async function restoreCheckpoint(sessionId, checkpointId) {
   return res.json();
 }
 
+export async function fetchWorkspaceMemory(workspace) {
+  if (!workspace) return { sources: [], combined_text: "" };
+  const res = await apiFetch(
+    `/api/workspace/memory?workspace=${encodeURIComponent(workspace)}`
+  );
+  if (!res.ok) return { sources: [], combined_text: "" };
+  return res.json();
+}
+
+export async function indexWorkspaceRag(workspace, provider = "lmstudio", embeddingModel = null) {
+  const res = await apiFetch("/api/workspace/rag/index", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      workspace,
+      provider,
+      embedding_model: embeddingModel,
+    }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Failed to index workspace RAG (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function compactSession(sessionId) {
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/compact`, {
+    method: "POST",
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Failed to compact session (${res.status})`);
+  }
+  return res.json();
+}
+
 export async function fetchSessions(query = "") {
   const qs = query ? `?q=${encodeURIComponent(query)}` : "";
   const res = await apiFetch(`/api/sessions${qs}`);
@@ -631,6 +668,7 @@ export async function streamChat(payload, handlers, signal) {
       else if (eventName === "role_error_recovery_required") handlers.onRoleRecoveryRequired?.(parsed);
       else if (eventName === "role_error_recovery_resolved") handlers.onRoleRecoveryResolved?.(parsed);
       else if (eventName === "telemetry") handlers.onTelemetry?.(parsed);
+      else if (eventName === "context_compacted") handlers.onContextCompacted?.(parsed);
       else if (eventName === "heartbeat") handlers.onHeartbeat?.(parsed);
       else if (eventName === "session") handlers.onSession?.(parsed);
       else if (eventName === "done") handlers.onDone?.(parsed);

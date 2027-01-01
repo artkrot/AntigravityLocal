@@ -25,6 +25,7 @@ from antigravity_local.services.checkpoints import (
     resolve_target_in_workspace,
     restore_checkpoint,
 )
+from antigravity_local.services.context_memory import load_workspace_memory
 from antigravity_local.services.diff_review import apply_selected_hunks, compute_hunks
 from antigravity_local.services.git_workspace import (
     browse_directory,
@@ -38,6 +39,7 @@ from antigravity_local.services.git_workspace import (
 )
 from antigravity_local.services.mcp_loader import discover_mcp_servers
 from antigravity_local.services.skills_loader import discover_skills
+from antigravity_local.services.workspace_rag import index_workspace_rag, query_workspace_rag
 
 router = APIRouter(prefix="/api/workspace", tags=["workspace"])
 
@@ -78,6 +80,24 @@ class DiffReviewApplyRequest(BaseModel):
     proposed_content: str
     accepted_hunk_ids: list[int]
     session_id: str | None = None
+
+
+class WorkspaceRagIndexRequest(BaseModel):
+    """Request body for indexing a workspace for local RAG."""
+
+    workspace: str
+    provider: str = "lmstudio"
+    embedding_model: str | None = None
+
+
+class WorkspaceRagQueryRequest(BaseModel):
+    """Request body for querying the local workspace RAG index."""
+
+    workspace: str
+    query: str
+    top_k: int = 5
+    provider: str = "lmstudio"
+    embedding_model: str | None = None
 
 
 @router.get("/capabilities")
@@ -444,3 +464,43 @@ def workspace_diff_review_apply(payload: DiffReviewApplyRequest) -> dict:
         "total_hunks": len(hunks),
         "checkpoint": cp_dict,
     }
+
+
+@router.get("/memory")
+def workspace_memory(workspace: str = Query(..., min_length=1)) -> dict:
+    """Return discovered per-workspace project memory files (AGENTS.md, rules)."""
+    return load_workspace_memory(workspace)
+
+
+@router.post("/rag/index")
+async def workspace_rag_index(payload: WorkspaceRagIndexRequest) -> dict:
+    """Index workspace files for local RAG using LM Studio / Ollama embeddings."""
+    try:
+        return await index_workspace_rag(
+            payload.workspace,
+            load_settings(),
+            provider=payload.provider,
+            embedding_model=payload.embedding_model,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/rag/query")
+async def workspace_rag_query(payload: WorkspaceRagQueryRequest) -> dict:
+    """Query the local workspace RAG index."""
+    try:
+        return await query_workspace_rag(
+            payload.workspace,
+            payload.query,
+            load_settings(),
+            top_k=payload.top_k,
+            provider=payload.provider,
+            embedding_model=payload.embedding_model,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
